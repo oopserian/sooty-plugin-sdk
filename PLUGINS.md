@@ -15,7 +15,7 @@ my-plugin/
 | --- | --- | --- | --- | --- |
 | 缩略图 | `[thumbnail]` | `generate_thumbnail` | 给清单里的格式出缩略图 | 0.1 |
 | 导入钩子 | `[import_hook]` | `on_import` | 素材导入以后，每批最多 500 个 | 0.1 |
-| 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」 | 0.1 |
+| 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」，换掉原文件（0.10） | 0.1 |
 | 后台分析 | `[analyzer]` | `analyze` | SOOTY 空闲时把素材一个个交过来 | 0.3 |
 | 详情面板 | `[[panels]]` | `render_panel` | 详情面板显示这块时，插件给数据，宿主来画 | 0.3 |
 | 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
@@ -49,10 +49,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.9.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.10.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.9.x` 对应清单里的 `api = "0.9"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.10.x` 对应清单里的 `api = "0.10"`。
 
 ### 2. 清单
 
@@ -61,7 +61,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.9.x` 对应清单里�
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.9"
+api = "0.10"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -122,7 +122,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.9"` |
+| `api` | 用的接口版本，比如 `"0.10"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -266,6 +266,31 @@ fn run_command(command: &str, assets: Vec<Asset>) -> Result<CommandResult, Strin
 - `arg(id)` 只在 `run_command` 里有值。交过来的值宿主查过：选项一定是清单里的一个，数字在 `min`、`max` 之间，前后的空格去掉了。
 - 菜单栏的命令不弹表单，用默认值跑。
 - 清单写错（id 重复、默认值不在选项里）插件加载不了，日志里有原因。
+
+#### 换原文件（接口 0.10）
+
+```toml
+[[commands]]
+id = "compress"
+title = "压缩图片"
+replace = true
+batch = 1
+extensions = ["jpg", "png", "webp"]
+```
+
+```rust
+let data = read_asset(&a.id)?;
+let smaller = compress(&data)?;
+Ok(CommandResult::replaced(vec![replace_file(&a.id, smaller)], ""))
+```
+
+写了 `replace = true` 的命令能把交给它的素材的原文件换成新的（压缩、去掉拍摄信息这类）：
+
+- 只换这次交给插件的素材，一个素材只认第一份；空的、和原来一模一样的不换；原来是图片的，换上的要还是同一种格式（看文件头，不看扩展名），不然不换、告诉用户。
+- 宿主换完重读尺寸、大小、缩略图和颜色，记成一次修改。换下来的原文件临时留着，撤销时换回去；关掉 SOOTY 以后就清掉了，所以只在这之前能撤销。超过 20 个时宿主先问用户一声。
+- 不写 `message` 时宿主自己说换了几个、一共小了多少；写了的话接在后面。没换的原因（「已经够小了」这类）写在 `message` 里。
+- 不能和 `export`、`tray` 一起写。没写 `replace` 的命令返回的 `replaced` 宿主不收。
+- 要几张一起跑、显示进度的写上 `batch`：宿主几批同时交给插件，一批出错接着做别的批。
 
 ### 后台分析（接口 0.3）
 
@@ -696,7 +721,7 @@ let f = new_file("夜景.png", png_bytes)
 Ok(CommandResult::files(vec![f], "转好了 1 个 PNG"))
 ```
 
-文件名要带扩展名，一次最多 500 个。`from` 只能是这次交给插件的素材，不写的放在素材库最外层。要同时改素材和生成文件，直接构造 `CommandResult { patches, message, new_files }`。
+文件名要带扩展名，一次最多 500 个。`from` 只能是这次交给插件的素材，不写的放在素材库最外层。要同时改素材和生成文件，直接构造 `CommandResult { patches, message, new_files, replaced: vec![] }`。
 
 ### 图上的区域（接口 0.4）
 
@@ -895,7 +920,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.9.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.10.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -918,9 +943,9 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.9，也照常加载 0.1 到 0.8 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
-- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有两处要改：0.1 的插件构造 `CommandResult` 要带上 `new_files`（用 `CommandResult::patches(…)` 最省事）；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.10，也照常加载 0.1 到 0.9 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上。
 
 ## 打包发布
 

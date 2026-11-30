@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.9）。
+//! SOOTY 插件 SDK（插件接口 0.10）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.9"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.10"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -43,7 +43,7 @@ pub mod bindings {
 
 pub use bindings::sooty::plugin::types::{
     Align, AlphaMode, Animation, AssetSuggestions, Cell, CellKind, CellRange, CellStyle, Chart, FontAxis, FontFace, FontFeature, FontInstance,
-    HttpRequest, HttpResponse, Image, ImageArea, ImageInfo, Instance, LogLevel, Material, Mesh, MeshInfo, Model, NewFile, Page, Preview, Region,
+    HttpRequest, HttpResponse, Image, ImageArea, ImageInfo, Instance, LogLevel, Material, Mesh, MeshInfo, Model, NewFile, Page, Preview, Region, ReplacedFile,
     Series, Sheet, SimilarAsset, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
 };
@@ -855,15 +855,26 @@ impl NewFile {
     }
 }
 
+/// 把素材 `id` 的原文件换成 `data`（接口 0.10 起，清单里这个命令要写 `replace = true`）。
+/// 格式要和原文件一样；宿主留着换下来的文件，这次修改能撤销
+pub fn replace_file(id: &str, data: Vec<u8>) -> ReplacedFile {
+    ReplacedFile { id: id.to_string(), data }
+}
+
 impl CommandResult {
     /// 只改素材
     pub fn patches(patches: Vec<AssetPatch>, message: impl Into<String>) -> CommandResult {
-        CommandResult { patches, message: Some(message.into()), new_files: vec![] }
+        CommandResult { patches, message: Some(message.into()), new_files: vec![], replaced: vec![] }
     }
 
     /// 只生成新文件
     pub fn files(new_files: Vec<NewFile>, message: impl Into<String>) -> CommandResult {
-        CommandResult { patches: vec![], message: Some(message.into()), new_files }
+        CommandResult { patches: vec![], message: Some(message.into()), new_files, replaced: vec![] }
+    }
+
+    /// 只换原文件（接口 0.10 起，见 [`replace_file`]）
+    pub fn replaced(replaced: Vec<ReplacedFile>, message: impl Into<String>) -> CommandResult {
+        CommandResult { patches: vec![], message: Some(message.into()), new_files: vec![], replaced }
     }
 }
 
