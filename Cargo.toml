@@ -1,0 +1,28 @@
+# SOOTY 插件 SDK，按 MIT 开放。
+# 版本号的前两位就是插件接口的版本：0.9.x 对应 sooty:plugin@0.9.0，只修 SDK 自己的问题升第三位
+[package]
+name = "sooty-plugin-sdk"
+version = "0.9.0"
+edition = "2024"
+license = "MIT"
+description = "Write plugins for SOOTY, the local-first asset manager, as WebAssembly components"
+repository = "https://github.com/oopserian/sooty-plugin-sdk"
+readme = "README.md"
+keywords = ["sooty", "plugin", "wasm", "wasi", "component"]
+categories = ["wasm", "api-bindings"]
+# 发到 crates.io 的包只要 SDK 自己和现在这一版接口；模板、旧版接口、指南留在仓库里
+exclude = ["template", "wit/v0.*", "PLUGINS.md", "target"]
+
+[dependencies]
+wit-bindgen = "0.63"
+
+# 模板是单独的插件，和 SDK 放一个工作区，在这个目录里 cargo build 就都编
+[workspace]
+members = ["template"]
+resolver = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

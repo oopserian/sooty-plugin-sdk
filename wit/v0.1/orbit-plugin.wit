@@ -1,0 +1,101 @@
+/// Orbit 插件接口。
+///
+/// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：
+/// 没有文件系统、没有网络、没有环境变量，只能读宿主交给它的那个素材文件，
+/// 只能通过返回值修改素材。内存和运行时间都有上限，插件崩溃不会影响 Orbit。
+///
+/// 这是旧版接口，留着让 0.1 的插件照常加载。新插件请用上一级目录里的 0.2。
+package orbit:plugin@0.1.0;
+
+interface types {
+    /// 素材的只读快照
+    record asset {
+        id: string,
+        name: string,
+        /// 小写扩展名，不带点
+        ext: string,
+        size: u64,
+        width: u32,
+        height: u32,
+        tags: list<string>,
+        /// 所在文件夹的名字
+        folders: list<string>,
+        /// 星级 0–5
+        rating: u8,
+        annotation: string,
+        url: string,
+        /// 导入时的原始路径（只是一个字符串，插件不能打开它）
+        source-path: string,
+        /// 导入时间，Unix 毫秒
+        imported-at: u64,
+        /// 本插件之前写入的键值数据（不带插件 id 前缀）
+        extra: list<tuple<string, string>>,
+    }
+
+    /// 插件对一个素材的修改。没填的字段保持不变
+    record asset-patch {
+        id: string,
+        add-tags: list<string>,
+        remove-tags: list<string>,
+        rating: option<u8>,
+        name: option<string>,
+        annotation: option<string>,
+        url: option<string>,
+        /// 写入本插件的键值数据（宿主会自动加上插件 id 前缀，插件之间互不干扰）
+        set-extra: list<tuple<string, string>>,
+    }
+
+    /// RGBA8 像素，长度必须是 width * height * 4
+    record image {
+        width: u32,
+        height: u32,
+        rgba: list<u8>,
+    }
+
+    record thumbnail {
+        image: image,
+        /// 原图尺寸（像素），不知道就填 0
+        source-width: u32,
+        source-height: u32,
+    }
+
+    record command-result {
+        patches: list<asset-patch>,
+        /// 显示给用户的一句话
+        message: option<string>,
+    }
+
+    enum log-level { debug, info, warn, error }
+}
+
+interface host {
+    use types.{log-level};
+
+    /// 只读的文件句柄，只能读宿主交给插件的那个素材文件
+    resource file {
+        size: func() -> u64;
+        /// 从 offset 开始最多读 len 字节（单次最多 16 MB）
+        read: func(offset: u64, len: u32) -> result<list<u8>, string>;
+    }
+
+    /// 写到 Orbit 的日志里
+    log: func(level: log-level, message: string);
+}
+
+world plugin {
+    import host;
+    use types.{asset, asset-patch, thumbnail, command-result};
+    use host.{file};
+
+    /// 加载后调用一次
+    export init: func() -> result<_, string>;
+
+    /// 能力 thumbnail：给清单里声明的扩展名生成缩略图。长边不要超过 max-size
+    export generate-thumbnail: func(file: borrow<file>, ext: string, max-size: u32) -> result<thumbnail, string>;
+
+    /// 能力 import-hook：素材导入后调用（每批最多 500 个），返回要做的修改
+    export on-import: func(assets: list<asset>) -> result<list<asset-patch>, string>;
+
+    /// 能力 commands：用户在界面上对选中的素材运行清单里声明的命令
+    export run-command: func(command: string, assets: list<asset>) -> result<command-result, string>;
+}

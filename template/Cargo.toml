@@ -1,0 +1,13 @@
+[package]
+name = "size-tags"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# 在 SDK 仓库里用旁边的 SDK；复制出去自己写的话换成
+# sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.9.0" }
+sooty-plugin-sdk = { path = ".." }

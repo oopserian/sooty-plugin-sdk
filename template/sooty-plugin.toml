@@ -1,0 +1,14 @@
+id = "yourname.size-tags"
+name = "按大小打标签"
+version = "0.1.0"
+api = "0.9"
+description = "把大于 10 MB 的素材标成「大文件」"
+author = "你的名字"
+icon = "scales"
+summary = "大文件一眼认出来"
+category = "organize"
+
+[[commands]]
+id = "tag-big"
+title = "标出大文件"
+description = "大于 10 MB 的打上「大文件」标签"

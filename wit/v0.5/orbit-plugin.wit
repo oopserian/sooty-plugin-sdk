@@ -1,0 +1,254 @@
+/// Orbit 插件接口 0.5。
+///
+/// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 ORBIT_LOCALE（"zh-CN"、"en"），
+/// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
+/// 另外可以生成新文件，由宿主作为新素材导入。联网要在清单里列出域名，并且用户在设置里同意过。
+/// 内存和运行时间都有上限，插件崩溃不会影响 Orbit。
+///
+/// 这是旧版接口，留着让 0.5 的插件照常加载。新插件请用上一级目录里的 0.6。
+package orbit:plugin@0.5.0;
+
+interface types {
+    /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
+    record region {
+        /// 素材里唯一，改位置、改标签都不变。新加的区域留空，宿主会生成
+        id: string,
+        /// 位置和大小：占图片宽、高的比例（0–1），原点在左上角，和原图、缩略图多大无关。
+        /// 超出图片的部分宿主会切掉，面积是 0 的不加。一个素材最多 500 个区域
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        /// 区域的标签。它们也算素材的标签：搜「标签:猫」能搜到，「区域:猫」只看区域的
+        tags: list<string>,
+        note: string,
+        /// 最后改它的是谁："" 是用户，别的是插件 id。插件写回去的区域，宿主一律填成这个插件的 id；
+        /// 用户改过的会变成 ""，所以插件重新识别时可以只换掉 by 是自己的，留着用户改过的
+        by: string,
+    }
+
+    /// 素材的只读快照
+    record asset {
+        id: string,
+        name: string,
+        /// 小写扩展名，不带点
+        ext: string,
+        size: u64,
+        width: u32,
+        height: u32,
+        tags: list<string>,
+        /// 所在文件夹的名字
+        folders: list<string>,
+        /// 星级 0–5
+        rating: u8,
+        annotation: string,
+        url: string,
+        /// 导入时的原始路径（只是一个字符串，插件不能打开它）
+        source-path: string,
+        /// 导入时间，Unix 毫秒
+        imported-at: u64,
+        /// 本插件之前写入的键值数据（不带插件 id 前缀）
+        extra: list<tuple<string, string>>,
+        /// 所有插件在清单里声明的字段的值，键是「插件 id:字段 id」。别的插件的字段也在这里
+        fields: list<tuple<string, string>>,
+        /// 图上框出来的区域（用户框的和所有插件写的）
+        regions: list<region>,
+    }
+
+    /// 插件对一个素材的修改。没填的字段保持不变
+    record asset-patch {
+        id: string,
+        add-tags: list<string>,
+        remove-tags: list<string>,
+        rating: option<u8>,
+        name: option<string>,
+        annotation: option<string>,
+        url: option<string>,
+        /// 写入本插件的键值数据（宿主会自动加上插件 id 前缀，插件之间互不干扰）。
+        /// 清单里声明的字段也这样写：键就是字段 id
+        set-extra: list<tuple<string, string>>,
+        /// 删掉本插件的这些键
+        remove-extra: list<string>,
+        /// 加上这些区域，id 已经有的整个换掉（位置、标签、备注都换）。用户框的区域也能改，改过以后 by 是本插件
+        set-regions: list<region>,
+        /// 删掉这些 id 的区域
+        remove-regions: list<string>,
+    }
+
+    /// RGBA8 像素，长度必须是 width * height * 4
+    record image {
+        width: u32,
+        height: u32,
+        rgba: list<u8>,
+    }
+
+    record thumbnail {
+        image: image,
+        /// 原图尺寸（像素），不知道就填 0
+        source-width: u32,
+        source-height: u32,
+    }
+
+    /// 插件生成的新文件，宿主把它作为新素材导入
+    record new-file {
+        /// 从哪个素材生成的（得是这次交给插件的素材）。新素材会放进它所在的文件夹，带上它的来源网址
+        source: option<string>,
+        /// 文件名，要带扩展名，比如「海报.png」
+        name: string,
+        data: list<u8>,
+        tags: list<string>,
+        annotation: string,
+        /// 本插件的键值数据（字段的值也写在这里）
+        extra: list<tuple<string, string>>,
+    }
+
+    record command-result {
+        patches: list<asset-patch>,
+        /// 显示给用户的一句话
+        message: option<string>,
+        /// 生成的新文件
+        new-files: list<new-file>,
+    }
+
+    enum log-level { debug, info, warn, error }
+
+    record http-request {
+        /// GET、POST、PUT、PATCH、DELETE、HEAD
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    record http-response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    /// 后台分析一个素材的结果
+    variant analysis {
+        /// 分析完了，写入这些修改（只能改交给你的这个素材；没什么要写的就给一个空补丁）。
+        /// 宿主记下分析过了，原文件变了、清单里 [analyzer] 的 version 变了才会再分析
+        done(asset-patch),
+        /// 这个文件分析不了（格式不支持、文件坏了）。宿主也记下来，同样到原文件变了、version 变了才再试
+        skip(string),
+        /// 暂时失败（网络断了、服务忙）：这次先跳过，下次启动 Orbit 再试
+        retry(string),
+    }
+
+    /// 图表里的一组数
+    record series {
+        /// 图例里的名字。只有一组时可以留空
+        name: string,
+        /// 最多 4096 个。不是有限数（NaN、无穷，比如静音的 −∞ dB）的画在这组数的最低处
+        values: list<f64>,
+        /// 颜色 0xRRGGBB。不填按宿主的配色依次取；只在颜色本身有意义时填（比如红、绿、蓝三个通道）
+        color: option<u32>,
+    }
+
+    record chart {
+        /// 最多 8 组
+        series: list<series>,
+        /// 柱状图：每根柱子的名字，和 values 一一对应，可以留空。
+        /// 折线图：横轴上从头到尾均匀摆开的刻度文字（比如「0:00」「1:30」「3:00」），可以留空
+        labels: list<string>,
+        /// 数值的单位，显示在数字后面，比如 dB、%
+        unit: string,
+    }
+
+    /// 分页文档里的一页（接口 0.5 起）
+    record page {
+        /// 页面的宽、高，单位随意（PDF 是点，1/72 英寸），要是正数。宿主用它定这一页的比例；
+        /// 预览里 100% 时一个单位显示成一个逻辑像素
+        width: f32,
+        height: f32,
+    }
+
+    /// 插件给的预览数据（接口 0.5 起）。和详情面板一样，插件只给数据，宿主来画：预览里的样子和缩略图都由宿主用这份数据画
+    variant preview {
+        /// 这个文件插件不管（比如 .ai 不是存成 PDF 兼容的）：宿主照常处理，交给下一个插件、内置的解码或者系统
+        pass,
+        /// 分页的文档（PDF 这类）：每一页的大小，至少一页，最多 100000 页。
+        /// 宿主再用 render-page 按页要图（翻到哪页要哪页），缩略图是第 1 页
+        pages(list<page>),
+    }
+
+    /// 详情面板里一块面板的内容。插件只给数据，宿主用统一的样式画出来
+    variant panel-content {
+        /// 这个素材没什么可显示的：这块面板不出现
+        none,
+        /// 键值表，一行一对（最多 200 行）
+        table(list<tuple<string, string>>),
+        /// 一张图：PNG、JPEG、WebP、GIF 文件的内容（最多 16 MB），按面板宽度缩放
+        image(list<u8>),
+        /// 柱状图，几组数并排
+        bars(chart),
+        /// 折线图
+        lines(chart),
+    }
+}
+
+interface host {
+    use types.{log-level, http-request, http-response};
+
+    /// 只读的文件句柄
+    resource file {
+        size: func() -> u64;
+        /// 从 offset 开始最多读 len 字节（单次最多 16 MB）
+        read: func(offset: u64, len: u32) -> result<list<u8>, string>;
+    }
+
+    /// 写到 Orbit 的日志里
+    log: func(level: log-level, message: string);
+
+    /// 打开素材的文件。只能打开这次调用交给插件的素材（命令、导入钩子、后台分析、面板里用）
+    open-asset: func(id: string) -> result<file, string>;
+
+    /// 素材的缩略图文件（JPEG 或 PNG，长边 480 像素左右）。规则同 open-asset；还没生成时返回错误
+    asset-thumbnail: func(id: string) -> result<list<u8>, string>;
+
+    /// 用户在设置里给本插件填的值（清单里 [[settings]] 声明的）。没填返回 none
+    setting: func(id: string) -> option<string>;
+
+    /// 发一个 HTTP 请求。只能访问清单 [network] 里列出的域名，而且要用户在设置里允许过；
+    /// 要用 https，本机（localhost、127.0.0.1）可以用 http。跳转也按同样的规则检查。
+    /// 响应最多 64 MB，一次请求最长 60 秒
+    http-fetch: func(request: http-request) -> result<http-response, string>;
+}
+
+world plugin {
+    import host;
+    use types.{asset, asset-patch, image, thumbnail, command-result, analysis, panel-content, preview};
+    use host.{file};
+
+    /// 加载后调用一次
+    export init: func() -> result<_, string>;
+
+    /// 能力 thumbnail：给清单里声明的扩展名生成缩略图。长边不要超过 max-size
+    export generate-thumbnail: func(file: borrow<file>, ext: string, max-size: u32) -> result<thumbnail, string>;
+
+    /// 能力 import-hook：素材导入后调用（每批最多 500 个），返回要做的修改
+    export on-import: func(assets: list<asset>) -> result<list<asset-patch>, string>;
+
+    /// 能力 commands：用户在界面上对选中的素材运行清单里声明的命令
+    export run-command: func(command: string, assets: list<asset>) -> result<command-result, string>;
+
+    /// 能力 analyzer：后台一个个分析清单 [analyzer] 声明的格式的素材。Orbit 空闲时（缩略图生成完）从新到旧处理，
+    /// 关掉软件下次接着做。可以打开这个素材的文件和缩略图；每个素材最多 2 分钟（要联网的插件 5 分钟），
+    /// 超时、崩溃算 skip
+    export analyze: func(asset: asset) -> analysis;
+
+    /// 能力 panels：详情面板显示清单 [[panels]] 声明的面板时调用，返回要显示的内容。
+    /// 可以打开这个素材的文件和缩略图；最多 15 秒（要联网的插件 60 秒）。返回错误时面板里显示这个错误
+    export render-panel: func(panel: string, asset: asset) -> result<panel-content, string>;
+
+    /// 能力 preview（接口 0.5 起）：清单 [preview] 声明的格式的文件怎么预览。生成缩略图、打开预览时调用，
+    /// 返回 pass 表示这个文件不归你管。最多 15 秒
+    export open-preview: func(file: borrow<file>, ext: string) -> result<preview, string>;
+
+    /// 能力 preview（接口 0.5 起）：把分页文档的第 page 页（从 0 开始）画成图，长边不超过 max-size。
+    /// 页面的底色由插件画（PDF 是白纸）。同一个文件会一页页连着要，可以在实例里留着解析好的文档，
+    /// 下次用文件大小和开头、结尾的字节认出是同一个文件。最多 15 秒
+    export render-page: func(file: borrow<file>, ext: string, page: u32, max-size: u32) -> result<image, string>;
+}

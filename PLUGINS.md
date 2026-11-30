@@ -1,0 +1,942 @@
+# SOOTY 插件开发指南
+
+插件是跑在沙箱里的 WebAssembly 组件（`wasm32-wasip2`）。一个插件是一个文件夹：
+
+```
+my-plugin/
+├── sooty-plugin.toml    清单：插件是谁、能做什么
+├── plugin.wasm          编译好的插件
+└── models/              清单里写的 ONNX 模型（只有用「本机推理」的插件有）
+```
+
+## 插件能做什么
+
+| 能力 | 清单 | 要实现的函数 | 什么时候被调用 | 接口版本 |
+| --- | --- | --- | --- | --- |
+| 缩略图 | `[thumbnail]` | `generate_thumbnail` | 给清单里的格式出缩略图 | 0.1 |
+| 导入钩子 | `[import_hook]` | `on_import` | 素材导入以后，每批最多 500 个 | 0.1 |
+| 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」 | 0.1 |
+| 后台分析 | `[analyzer]` | `analyze` | SOOTY 空闲时把素材一个个交过来 | 0.3 |
+| 详情面板 | `[[panels]]` | `render_panel` | 详情面板显示这块时，插件给数据，宿主来画 | 0.3 |
+| 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
+| 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
+| 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
+
+一个插件可以有好几种能力。不管哪种能力，都能用宿主给的功能：读素材文件、改素材、写字段、生成新文件、图上的区域、设置项、联网、本机 AI、本机推理，见「宿主给的功能」。
+
+## 十分钟写一个插件
+
+下面写一个「按文件大小打标签」的命令插件。完整代码就在这个仓库的 `template/`，可以直接复制这个文件夹改。
+
+### 1. 准备
+
+装好 Rust（edition 2024），加上编译目标：
+
+```bash
+rustup target add wasm32-wasip2
+```
+
+新建一个 crate，`crate-type` 必须是 `cdylib`：
+
+```toml
+# Cargo.toml
+[package]
+name = "size-tags"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.9.0" }
+```
+
+SDK 版本号的前两位就是插件接口的版本：`v0.9.x` 对应清单里的 `api = "0.9"`。
+
+### 2. 清单
+
+```toml
+# sooty-plugin.toml
+id = "yourname.size-tags"
+name = "按大小打标签"
+version = "0.1.0"
+api = "0.9"
+description = "把大于 10 MB 的素材标成「大文件」"
+author = "你的名字"
+icon = "scales"
+summary = "大文件一眼认出来"
+category = "organize"
+
+[[commands]]
+id = "tag-big"
+title = "标出大文件"
+description = "大于 10 MB 的打上「大文件」标签"
+```
+
+### 3. 代码
+
+```rust
+// src/lib.rs
+use sooty_plugin_sdk::*;
+
+struct SizeTags;
+
+impl Plugin for SizeTags {
+    fn run_command(command: &str, assets: Vec<Asset>) -> Result<CommandResult, String> {
+        if command != "tag-big" {
+            return Err(unknown_command(command));
+        }
+        let patches: Vec<AssetPatch> = assets
+            .iter()
+            .filter(|a| a.size > 10 * 1024 * 1024 && !a.tags.iter().any(|t| t == "大文件"))
+            .map(|a| patch(&a.id).add_tag("大文件"))
+            .collect();
+        let message = format!("标出了 {} 个大文件", patches.len());
+        Ok(CommandResult::patches(patches, message))
+    }
+}
+
+register_plugin!(SizeTags);
+```
+
+### 4. 编译和安装
+
+```bash
+cargo build --release --target wasm32-wasip2
+
+DIR=~/Library/Application\ Support/SOOTY/plugins/yourname.size-tags
+mkdir -p "$DIR"
+cp sooty-plugin.toml "$DIR/"
+cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
+```
+
+打开 SOOTY 设置（⌘,）的「插件」页，点「重新加载」。选中几个素材，详情面板最下面的「插件命令」里就有「标出大文件」了。
+
+开发时也可以用环境变量 `SOOTY_PLUGIN_DIR=/path/to/dir` 指定一个插件目录。同一个 id 的插件按这个顺序用前面的：`SOOTY_PLUGIN_DIR`、插件目录 `plugins/`、插件中心装的和随 SOOTY 附带的。
+
+## 清单
+
+| 键 | 说明 |
+| --- | --- |
+| `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
+| `name`、`description` | 名字、说明 |
+| `version` | 插件的版本，按 [semver](https://semver.org) |
+| `api` | 用的接口版本，比如 `"0.9"` |
+| `author` | 作者 |
+| `icon` | 图标，见下面 |
+| `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
+| `category` | 分类：`formats`（缩略图、预览）、`info`（字段、后台分析、面板）、`ai`（用模型认东西、写东西）、`organize`（打标签、转格式这类整理）。不写按能力猜 |
+| `lang` | 清单本身用哪种语言写的，比如 `"zh-CN"`，见「多语言」 |
+
+再加上每种能力自己的一节（`[thumbnail]`、`[[commands]]`…，见下面）和 `[i18n.<语言>]` 翻译。
+
+### 图标
+
+```toml
+icon = "magic-wand"                # 插件的图标
+
+[[commands]]
+id = "export-workflow"
+title = "导出 ComfyUI 工作流"
+icon = "graph"                     # 命令自己的图标，不写就用插件的
+```
+
+写 [Phosphor](https://phosphoricons.com) 的图标名（regular 粗细），就是网站上点开图标看到的名字，小写、用 `-` 连接；实心的在名字后面加 `-fill`。不写、写错了显示拼图图标。一个插件有好几个命令时，给每个命令挑一个说明它做什么的图标。
+
+## 能力
+
+### 缩略图
+
+```toml
+[thumbnail]
+extensions = ["svg", "svgz"]
+```
+
+```rust
+impl Plugin for MyThumb {
+    fn generate_thumbnail(file: &File, ext: &str, max_size: u32) -> Result<Thumbnail, String> {
+        let bytes = read_all(file)?;               // 大文件用 file.read(offset, len) 分段读
+        let (w, h, rgba) = decode_and_scale(&bytes, max_size)?;   // 长边不超过 max_size
+        Ok(Thumbnail::rgba(w, h, rgba, original_w, original_h))   // 原图尺寸不知道就填 0
+    }
+}
+```
+
+返回 RGBA8 像素（不预乘），宿主负责存盘。返回 `Err` 时这个素材显示「缩略图生成失败」。
+
+### 导入钩子
+
+```toml
+[import_hook]
+enabled = true
+```
+
+```rust
+impl Plugin for MyHook {
+    fn on_import(assets: Vec<Asset>) -> Result<Vec<AssetPatch>, String> {
+        Ok(assets.iter().filter_map(|a| /* 需要改的才返回 */ None).collect())
+    }
+}
+```
+
+每批最多 500 个，只返回需要修改的素材。
+
+### 命令
+
+```toml
+[[commands]]
+id = "orientation"
+title = "按方向打标签"
+description = "横图、竖图、方图"
+extensions = ["jpg", "png", "webp"]   # 可省略：只处理这些格式
+batch = 1                              # 可省略：选多了分批交，每批最多这么多个
+```
+
+- `run_command` 的第一个参数就是这里的 `id`。
+- 详情面板里一个命令一行，只显示图标和 `title`，所以 `title` 要自己说清楚做什么：写「读取相机信息」，别只写「读取」。
+- `extensions` 不写就是什么素材都能用。写了的话，选中的素材里没有这些格式时不显示这个命令；格式混在一起时只把这些格式的交过来。不分大小写，带不带点都行。
+- `batch`：一个个处理、选多了会超时或者内存不够的命令写上。宿主分批调用，结果合成一次修改；中途一批出错就停下，前面做好的留着。
+- 返回的 `message` 显示成通知；不写的话宿主自己说改了几个。命令做的修改和生成的新素材都能撤销。
+
+#### 放进菜单栏的命令
+
+```toml
+[[commands]]
+id = "today"
+title = "存下今天的必应壁纸"
+tray = true
+```
+
+写了 `tray = true` 的命令放在菜单栏（Windows、Linux 是托盘）的菜单里，SOOTY 的窗口关着也能点。它不对选中的素材运行，`run_command` 拿到的素材列表是空的，适合从网上拉图这类生成新文件的命令。不能和 `extensions` 一起写。旧版 SOOTY 不认识 `tray`，会把它当成普通命令，所以插件最好不管拿到什么素材都照样做。
+
+#### 导出命令（接口 0.8）
+
+```toml
+[[commands]]
+id = "export"
+title = "其他格式或尺寸"
+export = true
+batch = 1
+extensions = ["jpg", "png", "heic"]
+```
+
+写了 `export = true` 的命令放在右键菜单的「导出」里。用户先填参数（见下面），再选一个文件夹，插件返回的新文件存进那个文件夹，不导入素材库：
+
+- 只用 `new_files`：文件名只取最后一段，同名的宿主自动改名；`from`、`tags`、`annotation`、`extra` 不用。不用 `patches`。
+- `message` 只在一个文件也没给时当成原因告诉用户。
+- 一批出错，宿主记下来接着做别的批，最后告诉用户哪些没导出。
+- 不能和 `tray = true` 一起写。
+
+#### 命令参数（接口 0.8）
+
+命令可以要用户在运行前填几项（最多 8 项），宿主弹表单，填好、查过才交给插件：
+
+```toml
+[[commands.params]]
+id = "format"
+name = "格式"
+type = "choice"                  # 几个里挑一个，交给插件的是选项的 id
+options = [{ id = "jpeg", name = "JPEG" }, { id = "png", name = "PNG" }]
+default = "png"                  # 可省略，省略是第一个
+
+[[commands.params]]
+id = "size"
+name = "长边"
+type = "number"                  # 数字，可以空着
+min = 16                         # min、max、unit、placeholder 都可省略
+max = 8192
+unit = "px"
+placeholder = "原尺寸"
+
+[[commands.params]]
+id = "prefix"
+name = "前缀"
+type = "text"                    # 一行字（默认），可以空着，最多 1000 个字
+```
+
+```rust
+fn run_command(command: &str, assets: Vec<Asset>) -> Result<CommandResult, String> {
+    let size = arg("size").and_then(|s| s.parse::<u32>().ok());   // 空着是 None
+    let format = arg("format").unwrap_or_default();                // 选项总有值
+    // …
+}
+```
+
+- `arg(id)` 只在 `run_command` 里有值。交过来的值宿主查过：选项一定是清单里的一个，数字在 `min`、`max` 之间，前后的空格去掉了。
+- 菜单栏的命令不弹表单，用默认值跑。
+- 清单写错（id 重复、默认值不在选项里）插件加载不了，日志里有原因。
+
+### 后台分析（接口 0.3）
+
+一个个慢慢算的活（BPM、清晰度这类）交给后台分析：
+
+```toml
+[analyzer]
+extensions = ["jpg", "jpeg", "webp"]   # 可省略，默认所有素材
+version = 1                             # 可省略，默认 1
+```
+
+```rust
+impl Plugin for Sharpness {
+    fn analyze(asset: Asset) -> Analysis {
+        match measure(&asset) {
+            Ok(score) => Analysis::Done(patch(&asset.id).field("sharpness", score)),
+            Err(e) => Analysis::Skip(e),
+        }
+    }
+}
+```
+
+- 三种结果：`Done(补丁)` 分析完了（没什么要写的给空补丁 `patch(&asset.id)`）；`Skip(原因)` 这个文件分析不了；`Retry(原因)` 暂时失败（没网、服务忙），下次启动再试。崩溃、超时算 `Skip`。
+- 补丁只能改交给你的这个素材，不进「最近修改」，不能撤销。
+- 分析过的宿主记着，不会重复分析。原文件变了会重新分析；改了算法就把 `version` 加一，所有素材重新分析一遍。
+- 要联网的插件，用户允许联网之前不分析。
+
+### 详情面板（接口 0.3）
+
+```toml
+[[panels]]
+id = "scores"
+title = "九宫格清晰度"
+extensions = ["jpg", "jpeg"]        # 可省略，默认所有素材
+```
+
+```rust
+fn render_panel(panel: &str, asset: Asset) -> Result<PanelContent, String> {
+    match panel {
+        "scores" => Ok(PanelContent::Bars(chart("").labels(["左上", "上", "右上" /* … */]).series("清晰度", scores))),
+        _ => Err(unknown_panel(panel)),
+    }
+}
+```
+
+| 内容 | 怎么写 | 上限 |
+| --- | --- | --- |
+| 不显示 | `PanelContent::None` | |
+| 键值表 | `PanelContent::table([("采样率", "48 kHz"), ("声道", "立体声")])` | 200 行 |
+| 图片 | `PanelContent::Image(PNG、JPEG、GIF 或 WebP 文件的内容)` | 16 MB |
+| 柱状图 | `PanelContent::Bars(chart("单位").labels(柱子的名字).series("名字", 数值))` | 8 组，每组 4096 个数 |
+| 折线图 | `PanelContent::Lines(chart("dB").labels(["0:00", "1:30", "3:00"]).series("响度", 数值))`，`labels` 是横轴的刻度 | 同上 |
+
+- 返回 `Err` 时面板里显示这个错误。
+- 慢的计算放进后台分析，结果存进 `extra`，面板直接读出来画。宿主会缓存面板的内容，素材没改过不再调用。
+- 颜色交给宿主配，颜色本身有意义时用 `colored(名字, 数值, 0xRRGGBB)`。标签、单位、图例按界面语言写（`tr(…)`）。
+
+### 预览（接口 0.5 起）
+
+插件只说文件是什么样，界面都由宿主来画。素材的缩略图也从预览出，不用另写 `[thumbnail]`。
+
+```toml
+[preview]
+extensions = ["pdf"]
+```
+
+`open_preview` 返回下面一种，宿主再用对应的函数一块块要内容：
+
+| 返回 | 是什么 | 还要实现 | 接口版本 |
+| --- | --- | --- | --- |
+| `Preview::Pages` | 分页的文档 | `render_page` | 0.5 |
+| `Preview::LongPage` | 一张很长的图切成的一段段 | `render_segment` | 0.9 |
+| `Preview::Animation` | 动画 | `render_frame` | 0.6 |
+| `Preview::Sheets` | 表格 | `read_cells` | 0.6 |
+| `Preview::Model` | 3D 模型 | `read_meshes`、`read_texture` | 0.6 |
+| `Preview::Image` | 宿主不会解的图片，或者矢量图 | `render_image` | 0.6 |
+| `Preview::Font` | 字体 | `render_text` | 0.6 |
+| `Preview::Pass` | 这个文件不归你管：宿主问下一个插件，都不管就照常处理 | | 0.5 |
+
+几种都一样的：
+
+- 每次调用最多 15 秒。拿到的 `File` 只在这次调用里能用。返回错误时缩略图记成失败，预览里显示这个错误。
+- 宿主会对同一个文件连着调用很多次。解析好的文件放在 `thread_local!` 里，用 SDK 的 `fingerprint(file)` 认出是不是同一个文件。这只是缓存，宿主可能换一个实例来调，拿不到就重新解析。
+- 页数、正文这些要能搜的信息不在预览里给，用后台分析写成字段。
+
+#### 分页的文档
+
+```rust
+impl Plugin for MyPdf {
+    fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+        let doc = open(file)?;
+        Ok(Preview::Pages(doc.pages().map(|p| page(p.width, p.height)).collect()))
+    }
+
+    // 画第 index 页（从 0 开始），长边不超过 max_size
+    fn render_page(file: &File, _ext: &str, index: u32, max_size: u32) -> Result<Image, String> {
+        let (w, h, rgba) = open(file)?.render(index, max_size)?;
+        Ok(Image::rgba(w, h, rgba))
+    }
+}
+```
+
+- 每页的大小（`page(宽, 高)`）单位随你，预览里 100% 时一个单位显示成一个逻辑像素。至少 1 页，最多 10 万页。
+- `render_page` 画出来的长边最好正好是 `max_size`。底色自己画（PDF 是白纸）。
+
+#### 长页（接口 0.9）
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let Some(p) = open(file)? else { return Ok(Preview::Pass) };
+    Ok(Preview::LongPage(p.strips.iter().map(|s| page(p.width, s.height)).collect()))
+}
+
+// 第 segment 段（从 0 开始）
+fn render_segment(file: &File, _ext: &str, segment: u32, _max_size: u32) -> Result<TextureData, String> {
+    let p = open(file)?.ok_or("不是这种文件")?;
+    Ok(TextureData::Encoded(p.jpeg(segment)?))
+}
+```
+
+- 各段从上到下首尾相接，要一样宽。至少 1 段，最多 10 万段。
+- `render_segment` 两种给法：`TextureData::Encoded` 是 JPEG、PNG、WebP 文件的内容（最多 64 MB），宿主来解、来缩；`TextureData::Rgba` 是自己解好的像素，长边不超过 `max_size`。
+
+#### 动画（接口 0.6）
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let a = open(file)?;
+    if a.frames.len() < 2 {
+        return Ok(Preview::Pass);   // 不会动的交还给 SOOTY，当图片显示
+    }
+    Ok(Preview::Animation(animation(a.width, a.height, a.delays()).loops(a.loops)))
+}
+
+// 第 frame 帧（从 0 开始）叠好以后的整张画面
+fn render_frame(file: &File, _ext: &str, frame: u32, max_size: u32) -> Result<Image, String> {
+    let (w, h, rgba) = open(file)?.compose(frame, max_size)?;
+    Ok(Image::rgba(w, h, rgba))
+}
+```
+
+- `animation(宽, 高, 每帧毫秒)`：边长 1–16384，1 到 10 万帧。`.loops(n)` 一共播几遍（默认 0，一直循环），`.poster(i)` 缩略图用哪一帧（默认第 1 帧）。
+- 每帧毫秒照文件里的给，浏览器的那些习惯（不到 10 毫秒的按 100 毫秒算这类）插件自己照着做。
+- `render_frame` 给叠好的整张画面，不是这一帧自己那一小块。比 `max_size` 大就缩小到长边正好是它。宿主多半按顺序一帧帧地要，越快越好。
+
+#### 表格（接口 0.6）
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let book = open(file)?;
+    Ok(Preview::Sheets(book.sheets().map(|s| sheet(&s.name, s.rows, s.columns).widths(s.widths()).freeze(1, 0)).collect()))
+}
+
+// 第 sheet 个工作表里 range 那一块，一行一个列表
+fn read_cells(file: &File, _ext: &str, sheet: u32, range: CellRange) -> Result<Vec<Vec<Cell>>, String> {
+    let book = open(file)?;
+    Ok(book.rows(sheet, range).map(|row| row.map(|v| match v {
+        Value::Text(s) => Cell::text(s),
+        Value::Number(n, fmt) => Cell::number(fmt.format(n)).formula(v.formula()),
+        Value::Empty => Cell::empty(),
+    }).collect()).collect())
+}
+```
+
+- 最多 1000 个工作表，每个最多 1048576 行、16384 列。行数、列数到最后一个有内容的格子。隐藏的工作表不用给。
+- 列宽的单位是字符（和 Excel 里看到的一样，默认 8.43）。合并的格子最多 10000 块。
+- 单元格的 `text` 是显示的样子，数字、日期照文件里的格式写好（「12.5%」「2024年5月1日」）。`kind` 决定对齐方式和放不下时怎么办，`formula` 是公式，`style()` 是粗体、颜色、底色、对齐这些。
+- 宿主一次最多要 4096 格。返回的每一行从 `range.column` 那一列开始，行尾的空格子可以不给。
+
+#### 3D 模型（接口 0.6）
+
+```toml
+[preview]
+extensions = ["gltf", "glb"]
+related = ["bin", "png", "jpg", "jpeg"]   # 用 open_related 打开的旁边的文件
+```
+
+```rust
+impl Plugin for MyModel {
+    fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+        let m = parse(file)?;
+        let meshes = m.meshes.iter().map(|x| mesh_info(&x.name, Topology::Triangles, x.vertices, x.indices).material(x.material)).collect();
+        let mut model = model(meshes).unit(1.0);
+        for mat in &m.materials {
+            model = model.material(material(&mat.name).color(mat.r, mat.g, mat.b, 1.0).metallic_roughness(mat.metal, mat.rough));
+        }
+        for node in &m.nodes {
+            model = model.instance(node.mesh, node.world_matrix);
+        }
+        Ok(Preview::Model(model))
+    }
+
+    // 从第 first 个网格起的 count 个网格
+    fn read_meshes(file: &File, _ext: &str, first: u32, count: u32) -> Result<Vec<Mesh>, String> {
+        let m = parse(file)?;
+        Ok(m.meshes[first as usize..][..count as usize].iter().map(|x| mesh(x.positions.clone()).normals(x.normals.clone()).indices(x.indices.clone())).collect())
+    }
+
+    fn read_texture(file: &File, _ext: &str, texture: u32, _max_size: u32) -> Result<TextureData, String> {
+        let m = parse(file)?;
+        Ok(TextureData::Encoded(read_all(&open_related(&m.textures[texture as usize].uri)?)?))
+    }
+}
+```
+
+- 坐标照 glTF：右手系，+Y 朝上，三角形逆时针的一面是正面。Z 朝上的格式插件转好再给。`unit` 是一个单位多少米，不知道就别设。
+- 网格（`mesh_info`）是一种材质的一块，`Topology::Triangles`、`Lines` 或 `Points`；索引数是 0 就按顶点顺序连。一个模型最多 10 万个网格、50 万处摆放、1 万个材质、1 万张贴图。
+- 摆放（`.instance(网格, 4×4 矩阵)`）的矩阵按列存，节点一层层的变换乘好再给。一处都不放的话每个网格原样放一份。
+- 材质是 glTF 的金属度、粗糙度那一套，别的格式换算好。颜色是线性的，手上是 sRGB 的先用 `srgb_to_linear` 换。`material(名字)` 的默认值是白色、不是金属、粗糙度 0.5。
+- `read_meshes` 按顺序给正好 `count` 个网格，顶点数、索引数要和 `open_preview` 说的一样。法线、贴图坐标、顶点颜色、切线都可以不给。一个网格超过 100 万个顶点或者 300 万个索引的，切成几块。整个模型最多画 2000 万个顶点、6000 万个索引。
+- `read_texture`：PNG、JPEG、WebP 原样给（`TextureData::Encoded`，最多 64 MB），别的格式解成像素给（`TextureData::Rgba`，长边不超过 `max_size`）。读不出来只是这张不贴。
+- `open_related("textures/wood.png")` 打开模型旁边的文件：路径相对模型文件，用 `/` 分隔，不能有 `..`，扩展名要列在 `related` 里。找不到返回错误，缺的贴图不贴就行。
+
+#### 图片（接口 0.6）
+
+宿主自己不会解的图片格式（PSD 这类）：
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let img = open(file)?;
+    Ok(Preview::Image(image_info(img.width, img.height)))
+}
+
+// area 那一块（None 是整张图）缩到长边不超过 max_size
+fn render_image(file: &File, _ext: &str, area: Option<ImageArea>, max_size: u32) -> Result<Image, String> {
+    let img = open(file)?;
+    let a = area.unwrap_or(ImageArea { x: 0, y: 0, width: img.width, height: img.height });
+    let a = a.clip(img.width, img.height).ok_or("要的那一块在图外面")?;
+    let (w, h, rgba) = img.draw(a, max_size)?;
+    Ok(Image::rgba(w, h, rgba))
+}
+```
+
+- `image_info(宽, 高)` 是原图的像素，1–300000。
+- `area` 是原图上的一块（像素，原点在左上角），可能伸出原图，用 `clip` 裁掉。只缩小不放大。RGBA 不预乘。
+- 放大以后宿主只要看得见的那一块。文件很大时只读要的那一块盖住的部分，插件只有 512 MB 内存。
+
+#### 矢量图（接口 0.9）
+
+照上面「图片」写，再在 `[preview]` 里用 `scalable` 列出哪些格式是矢量图：
+
+```toml
+[preview]
+extensions = ["svg", "svgz"]
+scalable = ["svg", "svgz"]
+```
+
+- `open_preview` 返回图自己写的尺寸（四舍五入到整数）。
+- `render_image` 要把那一块放大（或缩小）到长边正好 `max_size`，宿主按显示的大小来要，放多大都不糊。
+- 画不好的文件返回 `Preview::Pass`。
+
+#### 字体（接口 0.6）
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let f = parse(file)?;
+    let face = font_face(&f.family, &f.style)
+        .weight(f.weight, f.italic)
+        .glyphs(f.num_glyphs)
+        .coverage(f.char_ranges())                       // [(0x20, 0x7e), (0x4e00, 0x9fff)…]
+        .axis(font_axis("wght", "Weight", 100.0, 400.0, 900.0))
+        .instance("Bold", vec![700.0])
+        .feature("ss01", "Single-storey a")
+        .sample("The quick brown fox jumps over the lazy dog")
+        .specimen("Aa");
+    Ok(Preview::Font(vec![face]))   // .ttc 里有几款就给几款
+}
+
+// 一段段字画成图，和 runs 一一对应
+fn render_text(file: &File, _ext: &str, runs: Vec<TextRun>) -> Result<Vec<TextImage>, String> {
+    let f = parse(file)?;
+    runs.iter().map(|run| f.draw(run)).collect()
+}
+```
+
+- `TextRun` 是要画的一段字：第几款、文字（`\n` 换行）、字号（1 em 多少像素）、可变轴的值、特性（0 关、1 开）、语言、颜色、一行最宽多少像素（0 是只在 `\n` 处换行）。一次最多 1024 段。
+- `TextImage` 是透明底的 RGBA 和排版框：框宽是最宽的一行，框高是行数乘行高，`baseline` 是第一行的基线离框顶多远，框的左上角在图里的 `(x, y)`。伸出框的笔画也画进图里。`missing` 是画成缺字符号的字有几个。
+- `coverage` 是能显示的字的范围。`sample` 至少一段，`specimen` 是缩略图上的几个字（中文字体写「永」这类）。
+- `features` 只列用户能开关的，排版离不开的不用列。
+
+### 标签建议（接口 0.6）
+
+```toml
+[suggest]
+extensions = ["jpg", "jpeg", "png", "webp"]   # 可省略，默认所有素材
+```
+
+```rust
+impl Plugin for MyTagger {
+    fn suggest_tags(assets: Vec<Asset>, known_tags: Vec<String>) -> Result<SuggestResult, String> {
+        let mut out = vec![];
+        for a in &assets {
+            let scores = image_text_scores(&a.id, &known_tags)?;
+            let tags = known_tags.iter().zip(scores)
+                .filter(|(_, s)| *s >= 0.5)
+                .map(|(t, s)| suggestion(t, s).reason(tr("图里像是有", "Looks like it's in the picture")))
+                .collect();
+            out.push((a.id.clone(), tags));
+        }
+        Ok(SuggestResult::new(out))
+    }
+}
+```
+
+- 每次最多交来 16 个素材。插件不改素材，只给建议，用户点了才加上。
+- `known_tags` 是库里用得最多的标签（最多 300 个）。尽量用这些写法：库里有「猫」就别建议「猫咪」。
+- 每个建议有 `score`（0–1 的把握，说不出就填 0.5）和 `reason`（按界面语言写，可以留空）。标签名本身不跟着界面语言变。
+- 宿主会整理：空的、超过 64 个字的、带换行的不要，只差大小写的换成库里已有的写法，每个素材最多 30 个。
+- 有几个素材做不了，用 `SuggestResult::new(…).message("…")` 说一句；整批都做不了才返回错误。
+- 不联网的插件，宿主可能提前调用一次预热，所以 `suggest_tags` 不要有别的副作用。
+
+### 认图里的文字（接口 0.7）
+
+用户在设置里选了用你的插件认图里的文字，后台就把图一张张交过来，认出来的字能搜。
+
+```toml
+[text-reader]
+extensions = ["jpg", "jpeg", "png", "webp", "heic", "tiff"]   # 不能是空的
+version = 1          # 认法变了就加 1，可省略
+```
+
+```rust
+impl Plugin for MyReader {
+    fn read_text(asset: Asset) -> Result<Vec<TextLine>, String> {
+        let img = read_image(&asset.id, 2048)?;   // 转正过、缩好的 RGBA
+        recognize(&img)                           // 一般用本机推理
+    }
+}
+```
+
+- 一行一个 `TextLine`：`text`、`score`（0–1）、`x`、`y`、`w`、`h`（占图宽、高的比例，原点在左上角）。从上到下、从左到右排好。
+- 认不出字返回空列表，不是错误。最多 2000 行，一行最多 1000 个字。
+
+## 宿主给的功能
+
+### 读素材文件和缩略图
+
+```rust
+let bytes = read_asset(&a.id)?;          // 整个原文件
+let file = open_asset(&a.id)?;           // 或者拿句柄分段读：file.read(offset, len)
+let thumb = asset_thumbnail(&a.id)?;     // 缩略图（JPEG 或 PNG，长边不超过 480）
+let img = read_image(&a.id, 2048)?;      // 解好的图（接口 0.7），见「本机推理」
+```
+
+只能打开这一次交给插件的素材，同时最多开 64 个，单次最多读 16 MB。大文件只按位置读要的部分。
+
+### 读素材、改素材
+
+插件拿到的素材（`Asset`）是只读的：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 素材 id |
+| `name`、`ext` | 名称、小写扩展名（不带点） |
+| `size`、`width`、`height` | 文件大小（字节）、图片尺寸（不知道是 0） |
+| `tags`、`folders` | 标签、所在文件夹的名字 |
+| `rating`、`annotation`、`url` | 评分 0–5、备注、来源网址 |
+| `source_path` | 导入时的原始路径，只是一个字符串，打不开 |
+| `imported_at` | 导入时间（Unix 毫秒） |
+| `extra` | 本插件之前写的键值数据 |
+| `fields` | 所有插件的字段，键是「插件 id:字段 id」（接口 0.2） |
+| `regions` | 图上的区域（接口 0.4） |
+
+改素材就返回补丁，没写的不变：
+
+```rust
+patch(&a.id)
+    .add_tag("风景")
+    .remove_tag("待整理")
+    .rating(4)
+    .annotation("备注")
+    .field("iso", 1600)                   // 写自己声明的字段（接口 0.2）
+    .extra("dominant-color", "#3a6ea5")   // 自己的数据，别的插件看不到
+    .remove_extra("old-key")              // 删掉自己写过的数据或字段（接口 0.2）
+    .set_region(region(0.1, 0.2, 0.3, 0.3).tag("猫"))   // 图上的区域（接口 0.4）
+```
+
+只能改交给插件的素材。写进素材库的标签、字段值、备注是用户的数据，不要跟着界面语言变。
+
+### 字段（接口 0.2）
+
+插件算出来的信息写成字段，宿主就认识了：详情面板里显示，搜索框里能用「字段名:值」搜，能排序、筛选，本地接口也能读到。
+
+```toml
+[[fields]]
+id = "iso"
+name = "ISO"            # 显示和搜索用的名字
+type = "number"         # text（默认）、number、date、duration、geo
+unit = ""               # 数字后面的单位，比如 mm
+
+[[fields]]
+id = "negative"
+name = "反向提示词"
+fulltext = false        # 不进普通搜索（默认进）
+
+[[fields]]
+id = "seed"
+name = "种子"
+type = "number"
+sort = false            # 不列进排序（数字、日期、时长默认列，文字默认不列）
+```
+
+```rust
+patch(&a.id).field("iso", 1600).field("taken", "2024-05-01 10:22:33").field_geo("gps", 30.2741, 120.1551)
+```
+
+| 类型 | 值的写法 | 能怎么搜 |
+| --- | --- | --- |
+| `text` | 任意文字 | 包含，不分大小写 |
+| `number` | `1600`、`2.8` | 比大小、范围（`ISO:>800`、`焦距:24..70`） |
+| `date` | `2024-05-01 10:22:33` 或 `2024-05-01`，也认 EXIF 的写法和 RFC 3339 | 和导入时间一样（`拍摄时间:2024-05`、`拍摄时间:7d`） |
+| `duration` | 秒数 `12.5`，也认 `1:23` | 比长短（`前奏:<8s`） |
+| `geo` | `纬度,经度`：`30.2741,120.1551` | 按距离（`位置:30.27,120.15,5km`），不能排序 |
+
+- 字段名、字段 id 别和内置的重名，比如 `文字`、`ocr`、`格式`、`类型`、`format`、`type`、`颜色`、`color`，重名的搜不到。字段 id 起成好懂的英文词，英文界面的用户用它搜。
+- 值写得不对也照存，按文字还能搜到。
+- 别的插件能用 `a.field("插件 id:字段 id")` 读到。停用插件后值还在。
+
+### 生成新文件
+
+命令可以返回新文件，宿主导入成新素材：
+
+```rust
+let f = new_file("夜景.png", png_bytes)
+    .from(&a.id)                     // 放进原图所在的文件夹，摆在原图旁边
+    .tags(a.tags.iter().cloned())
+    .field("note", "…");
+Ok(CommandResult::files(vec![f], "转好了 1 个 PNG"))
+```
+
+文件名要带扩展名，一次最多 500 个。`from` 只能是这次交给插件的素材，不写的放在素材库最外层。要同时改素材和生成文件，直接构造 `CommandResult { patches, message, new_files }`。
+
+### 图上的区域（接口 0.4）
+
+素材可以有几块「区域」：图上框出来的一块，带自己的标签和备注。用户能在预览里框，插件也能读、能写：
+
+```rust
+const ID: &str = "my.faces";                         // 和清单里的 id 一样
+
+fn analyze(asset: Asset) -> Analysis {
+    let faces = match detect(&asset) {
+        Ok(f) => f,
+        Err(e) => return Analysis::Skip(e),
+    };
+    let mut p = patch(&asset.id);
+    for r in asset.regions_by(ID) {                  // 自己上次写的、用户没改过的：换掉
+        p = p.remove_region(&r.id);
+    }
+    for f in faces {
+        p = p.set_region(region(f.x, f.y, f.w, f.h).tag("人脸"));
+    }
+    Analysis::Done(p)
+}
+```
+
+- `x`、`y`、`w`、`h` 是占图片宽、高的比例（0–1，原点在左上角）。要像素用 `r.pixels(宽, 高)`。一个素材最多 500 个区域。
+- `region(…)` 新建的区域 id 是空的，宿主来生成。`set_region` 一个已有的 id 是整个换掉它，`remove_region(id)` 删掉。
+- `by` 是最后改这个区域的是谁：`""` 是用户，别的是插件 id。重新识别时用 `asset.regions_by(你的 id)` 只换掉自己写的，用户改过的留着。
+- 区域的标签也算素材的标签，能搜到。
+
+### 设置项
+
+```toml
+[[settings]]
+id = "endpoint"
+name = "接口地址"
+placeholder = "http://localhost:11434/v1"
+description = "兼容 OpenAI 的接口"
+
+[[settings]]
+id = "api-key"
+name = "API Key"
+secret = true            # 输入框里不明文显示
+```
+
+用户在设置的「插件」页里填，插件用 `setting("api-key")` 读，没填是 `None`。只能读自己声明的。值存在用户这台电脑上，不进素材库。
+
+### 联网
+
+默认没有网络。要联网就在清单里列出域名并说明原因：
+
+```toml
+[network]
+hosts = ["api.example.com", "*.example.org", "localhost"]
+reason = "把选中图片的缩略图发给模型接口，拿回描述"
+```
+
+```rust
+let res = http_post_json(&url, &[("authorization", &format!("Bearer {key}"))], &json)?;
+if !res.ok() {
+    return Err(format!("接口返回 {}：{}", res.status, res.text()));
+}
+```
+
+- 用户在「插件」页里打开「允许」后才能联网。新版多了域名，要用户重新允许。
+- 只能访问列出的域名。`*.example.org` 匹配子域名，不含 example.org 本身；不能只写 `*`。
+- 外网要用 https，本机地址（localhost、127.0.0.1）可以用 http。
+- 单个响应最多 64 MB，单个请求 60 秒超时。还有 `http_get` 和 `http_fetch(HttpRequest { method, url, headers, body })`。
+
+### 本机 AI（接口 0.6）
+
+用 SOOTY「AI 搜索」的模型给素材打分，在用户电脑上算，不联网，清单里不用写什么：
+
+| 函数 | 说明 |
+| --- | --- |
+| `image_text_scores(id, &texts)` | 素材的图和每段文字有多相符，0–1，0.5 以上算「图里多半有」 |
+| `similar_assets(id, limit)` | 库里和这个素材最像的素材（最多 100 个），只给相似度和它们的标签 |
+
+- 只能问这次交给插件的素材。中文、英文都行，英文一般更准；写成 `a photo of a cat` 这种短句比单个词稳。
+- 一次最多 4096 段文字，每段只看前 200 个字。
+- 用户没开 AI 搜索时返回错误，错误是给人看的，原样返回就行。
+
+### 本机推理（接口 0.7）
+
+插件可以自己带 ONNX 模型，宿主在插件外面用 ONNX Runtime 跑，能用上显卡和神经网络引擎，插件不用带推理库。
+
+```toml
+[[models]]
+id = "det"                    # 插件里用这个 id 加载
+file = "models/det.onnx"      # 只能是 models/ 里的 .onnx
+sha256 = "9f2c…"              # 文件的 SHA256，加载前宿主对一遍
+device = "auto"               # auto（默认）或者 cpu：交给加速会出错的模型写 cpu
+```
+
+```rust
+thread_local! {
+    static DET: RefCell<Option<OnnxModel>> = RefCell::new(None);
+}
+
+let prob = DET.with_borrow_mut(|m| {
+    if m.is_none() {
+        *m = Some(load_model("det")?);
+    }
+    let out = m.as_ref().unwrap().call(vec![("x", Tensor::f32(&[1, 3, h, w], input))], &["prob"])?;
+    out.into_iter().next().unwrap().into_f32()
+})?;
+```
+
+| 函数 | 说明 |
+| --- | --- |
+| `load_model(id)` | 加载清单里写的模型，句柄留在 `thread_local!` 里接着用 |
+| `model.inputs()`、`model.outputs()` | 输入、输出的名字、类型、形状（不定长的维是 -1） |
+| `model.call(inputs, &outputs)` | 跑一次，按名字给齐输入，结果按 `outputs` 的顺序 |
+| `read_image(id, max_size)` | 素材解好的图：按 EXIF 转正，长边缩到不超过 `max_size`（0 是 8192）。JPEG、PNG、TIFF、WebP、BMP、GIF、HEIC、相机 RAW 都行 |
+
+- 张量是 `Tensor { shape, data }`，行优先。类型有 f32、f16、i64、i32、u8、i8。输入、输出各最多 6400 万个数。
+- 只能用 ONNX Runtime 1.31 自带的算子。输出越小越快：比如认字模型在最后加一个 ArgMax，只把最可能的类拿回来。
+- 加载、跑的时间都算在这次调用的超时里，第一次加载要编译，会慢一些。
+
+## 多语言
+
+SOOTY 的界面有 10 种语言：`zh-CN`、`zh-TW`、`en`、`ja`、`ko`、`de`、`fr`、`es`、`pt-BR`、`ru`。
+
+### 清单里的文字
+
+在清单最后加 `[i18n.<语言>]`，按 id 覆盖。没写的照用清单本身的文字：
+
+```toml
+[i18n.en]
+name = "Size Tags"
+description = "Tags items over 10 MB with “大文件”"
+summary = "Spot large files at a glance"
+
+[i18n.en.commands.tag-big]          # 按命令 id：title、description
+title = "Tag Large Files"
+
+[i18n.en.fields]                    # 按字段 id，只有 name
+iso.name = "ISO"
+
+[i18n.en.settings.api-key]          # 按设置项 id：name、description、placeholder
+name = "API key"
+
+[i18n.en.network]
+reason = "Sends thumbnails to the model API to get descriptions"
+
+[i18n.en.panels]                    # 按面板 id，只有 title
+scores.title = "Sharpness by Area"
+
+[i18n.en.commands.export.params.size]          # 命令参数：name、placeholder、unit
+name = "Long edge"
+
+[i18n.en.commands.export.params.format]        # 选项按 id
+options = { jpeg = "JPEG", png = "PNG" }
+```
+
+- 清单里写上 `lang` 说明本身是哪种语言。没有当前界面语言的翻译时，有英文用英文，没有用原文。所以至少要有英文：中文写的清单加 `[i18n.en]`，英文写的加 `[i18n.zh-CN]`。
+- 翻译里的 id 要是清单里声明过的，写错了插件加载不了。
+- 字段名的翻译只用来显示，搜索时的字段名始终是清单本身写的。
+
+### 运行时的提示
+
+宿主把界面语言放进环境变量 `SOOTY_LOCALE`，SDK 里有几个小工具：
+
+```rust
+let msg = tr(format!("标出了 {n} 个大文件"), format!("Tagged {}", plural(n, "large file", "large files")));
+if is_chinese() { … } else { … }
+Err(unknown_command(command))         // 「未知命令 xxx」/「Unknown command xxx」
+locale()                              // Some("zh-CN")、Some("ja")……
+```
+
+- 只翻译给用户看的：`message` 和返回的错误。
+- `tr`、`is_chinese()` 只分中文、英文；要给别的语言单独写，按 `locale()` 分。
+
+## 沙箱和限制
+
+| 项目 | 规则 |
+| --- | --- |
+| 文件 | 没有文件系统，只能读交给插件的素材文件、缩略图和解好的图；3D 模型的预览还能打开 `related` 里的文件 |
+| 网络 | 默认没有，见「联网」 |
+| 环境变量、子进程 | 只有 `SOOTY_LOCALE`，没有子进程 |
+| 改素材 | 只能改交给插件的素材 |
+| 内存 | 每个实例 512 MB |
+| 运行时间 | 缩略图、面板、预览的每次调用 15 秒，导入钩子 30 秒，命令 60 秒，后台分析、标签建议、认文字每次 2 分钟；联网的插件面板 60 秒，导入钩子 2 分钟，命令、后台分析、标签建议 5 分钟 |
+| 崩溃 | 只影响这一次调用。插件按 panic=abort 编译，一处 panic 这次调用就整个失败，读文件的代码不要 panic |
+| 日志 | `info("…")`、`warn("…")`、`log(LogLevel::Debug, "…")` 写到 SOOTY 的日志里 |
+
+宿主会同时开好几个实例，实例闲置一会儿就丢掉，所以全局变量只能当缓存。要留下来的数据写进素材的 `extra`。
+
+## 编译设置
+
+插件在热路径上（缩略图、预览）的话，这两样常常能快几倍：
+
+- 依赖也按速度编：`[profile.release.package."*"] opt-level = 3`。
+- 开 WebAssembly 的 SIMD：`RUSTFLAGS="-C target-feature=+simd128"`。
+
+有的库开了反而时快时慢，开之前先量，也比一比画出来的东西有没有变。
+
+## 用别的语言写
+
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.9.0`），能编译成 WASI 0.2 组件的语言都可以：
+
+- Go：TinyGo + `wit-bindgen-go`
+- C/C++：`wit-bindgen c` + wasi-sdk
+- JavaScript：`jco componentize`
+- Python：`componentize-py`
+
+组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`read-text`、`render-segment` 十七个函数（用不到的返回错误，`analyze` 返回 `skip`，`open-preview` 返回 `pass`），导入 `host` 接口。
+
+### 用 C 写的库
+
+Rust 插件里也能用 C 写的库：在 `build.rs` 里用 `cc` 编，或者用自带源码的 `-sys` crate。要装 [wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases)（25 以上），解压后设：
+
+```bash
+CC_wasm32_wasip2=$WASI_SDK_PATH/bin/clang
+AR_wasm32_wasip2=$WASI_SDK_PATH/bin/llvm-ar
+CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
+```
+
+只能用 C 标准库里的内存、字符串、数学这些函数，没有文件、线程、信号，库里的多线程这类功能编译时关掉。
+
+## 版本和兼容
+
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.9，也照常加载 0.1 到 0.8 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有两处要改：0.1 的插件构造 `CommandResult` 要带上 `new_files`（用 `CommandResult::patches(…)` 最省事）；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。
+
+## 打包发布
+
+发给别人用时打成插件包：扩展名 `.sootyplugin`，其实是个 zip。
+
+```bash
+cd "$DIR" && zip -X ../yourname.size-tags-0.1.0.sootyplugin sooty-plugin.toml plugin.wasm
+```
+
+- 清单和 `plugin.wasm` 放在最外层，或者一起放在同一个文件夹里（在访达里右键压缩插件文件夹就是这样）。带模型的把 `models/` 放在旁边，SHA256 要和清单里的一样。别的文件不管。
+- 包不超过 256 MB，`plugin.wasm` 不超过 64 MB，一个模型不超过 256 MB、加起来不超过 512 MB。压缩方式用 deflate 或者不压缩。
+
+用户在设置的「插件」页点「从文件安装」，或者把包拖进 SOOTY 的窗口。装之前宿主会列出插件能做什么、要连哪些网站，用户点「安装」才装上。
+
+插件中心现在只有官方插件，你的插件打成插件包自己发。
+
+## 许可证
+
+插件接口定义（`wit/`）、SDK（`src/`）、插件模板（`template/`）和这份指南按 MIT 许可开放（见 [`LICENSE`](LICENSE)）。你写的插件归你，开源、闭源、收费都行，用什么许可证由你定。
