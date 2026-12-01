@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.13.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.14.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.13.x` 对应清单里的 `api = "0.13"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.14.x` 对应清单里的 `api = "0.14"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.13.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.13"
+api = "0.14"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.13"` |
+| `api` | 用的接口版本，比如 `"0.14"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -348,7 +348,7 @@ kinds = ["image"]                # 可省略：收哪几类素材（image、vide
 插件把交来的几张素材排成一张画面，只给数据；解码、画、导出都是宿主的事。用户在工作台里能：
 
 - 往窗口里拖图：落在空处是加一张，落在某一张上是换掉它；选中一张按删除去掉。张数超出 `pieces`、类别不在 `kinds` 里的宿主挡掉；
-- 在预览上把一张拖到另一张上，两张换位置；拖到空处就放在那儿（挨近别的图的边、画面的中线时吸一下）；
+- 在预览上把一张拖到另一张上，两张换位置；散着摆的画面拖到空处就放在那儿（挨近别的图的边、画面的中线时吸一下），拖角能缩放，排好的格子拖到空处回原位；
 - 双击一张调裁切，点能改的字直接改；
 - 导出 PNG、JPEG（有时间轴的导出视频），或者存进素材库（能撤销）。
 
@@ -367,7 +367,8 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
 }
 ```
 
-- `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换）、
+- `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换；
+  三维的 `Orbit`、`Focus`、`Zoom` 不占那一栏，用户直接在预览上调，见下面的「三维场景」）、
   时间轴（`timeline`，有的导出成视频）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种）。
   哪些选项能选（`disabled`）、推荐的颜色可以跟着素材变（比如从图里挑颜色，图用 `read_image` 读）。参数的值在 `compose` 里用 `arg` 读，
   `arg_f32`、`arg_bool`、`arg_color`、`arg_seed` 读起来方便；用户没动过的读到默认值。`when` 让一个参数只在别的参数是某个值时出现：同一个参数写几次是「是其中一个」（`.when("layout", "grid").when("layout", "rows")`），不同的参数都要满足。
@@ -375,11 +376,24 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
   导出（有时间轴的每一帧）都会调，所以只拼数据、要快。例子见 SDK 里 `studio` 模块的开头。
   - 画面的单位自己定，宿主整张等比缩放，线宽、投影、字号跟着缩放。`layers` 从下往上画；组摊平写：组排在它的子层前面，子层的 `parent` 写组的序号（`Canvas::push` 返回的）。
   - 画素材用 `Layer::piece(slot, 宽, 高)`：铺满框，用户调过的裁切宿主照着取。素材那层（或者包着它的组）写上 `slot`，预览上才能拖、能换、能调裁切。
-  - 按 `pieces` 的顺序排；`offset_x`、`offset_y` 是用户把它拖开了多少，加在你排的位置上；`order` 大的画在上面。
+  - 按 `pieces` 的顺序排。画面默认是排好的格子：拖一张到另一张上两张换位置，拖到空处回原位，你不用管拖开、缩放。
+    散着摆的版式写 `Canvas::new(..).free(true)`：`offset_x`、`offset_y` 是用户把它拖开了多少，加在你排的位置上；`scale` 是拖角缩放了多少，
+    绕你排的那一块的中心缩放；`order` 大的画在上面。`free`、`scale` 是接口 0.14 起才有的，0.13 的画面一律当散着摆的。
   - 能改的字写 `TextBlock::editable(key, slot)`：`slot` 是 None 的改完用 `arg(key)` 读，有 slot 的用那张的 `piece.text(key)` 读。
   - 字由宿主排，`measure_text` 能先量出多宽多高。`family` 写字体名，几个用逗号隔开，最后写 `serif`、`sans-serif`、`monospace`。和 CSS 一样一个字一个字挑：前面的电脑上没有、或者有但没有这个字，就用后面的，所以英文字体后面接一个中文字体（`"Didot, Songti SC, serif"`），中文就不会掉到系统默认的字上；都没有的从系统字体补。用的是用户电脑上的字体。
   - 投影（`Layer::shadow`）的偏移、模糊用画布的单位，不跟着那层转，转过的东西影子也朝一个方向。
   - 颜色一律是 `0xRRGGBBAA`。最多 5000 层。
+- 三维场景（`Scene::Stage`）：长度的单位自己定，前后一致就行，y 朝上；宿主照 `frame` 的宽高画，比例跟着导出尺寸变，相机要按 `frame` 的宽高比取景。
+  - 网格用键（`node.mesh`）交给宿主，宿主没有这个键时调 `studio_mesh` 要；网格的形状跟着参数变的，把参数写进键里。最多 256 个节点，`transform` 是按列存的 4×4 矩阵。
+  - 屏幕写在 `surface.screen`：贴图当成发出来的光，上面盖着一层玻璃（粗糙度用 `surface.roughness`，`matte` 是磨砂屏），`rect` 选贴图的哪一块，`glow` 多亮。
+    画素材的节点写上 `slot`，预览上点它才知道是哪张。透明的节点（`blend`）点穿过去。
+  - 背景和二维画面的 `Fill` 一样，坐标按画面算（左上 0、右下 1）；`Fill::None` 是透明底，不能用 `Pattern`。`exposure` 每加 1 亮一倍。
+    环境光是拍产品的摄影棚，`env_yaw` 绕竖轴转它：0 时主光在左前上方，前方偏右、略高的 (0.42, 0.38, 1) 方向有一道斜的长条光，屏幕上反出的就是它。
+  - 景深 `lens`：`focus` 是顺着相机看的方向量的距离，`blur` 是无穷远处糊成的圆的直径占画面高的比例。地面 `floor` 不画地面本身，只画落在上面的软影子。
+  - 在预览上直接调：`Orbit` 拖着转（读到「左右,上下」两个弧度）、`Focus` 点一下对焦（读到点中的地方的距离）、`Zoom` 滚轮推近拉远（读到倍数，1 是你排好的远近）。
+    这三个参数照常用 `arg` 读，自己换算成相机：宿主只管写回用户调的值。`Orbit` 的两个角度各给范围：往右拖左右的变小、往下拖上下的变大（东西跟着手转），
+    转到范围的头就停，往回拖马上跟着动。范围给你真正用得上的（比如不从背面、不从地面底下看），别靠自己夹住，不然拖过头再往回要先空拖一段。
+    `Orbit` 的范围和 `Zoom` 是接口 0.14 起才有的：0.13 的 `Orbit` 只给默认值，宿主让左右转一整圈、上下到头顶脚底为止，没有滚轮推近。
 - `studio_image(key, max_size)`：画面里用到的、插件自己画的图（纸纹、颗粒这类，`Layer::image`、`Fill::Pattern`），键自己起，宿主按键缓存；预览时要得小、导出时要得大，照 `max_size` 画。
 - `studio_mesh(key)`：三维场景里的网格（`node.mesh`），按键缓存。
 - 从 SOOTY 外面拖进来的文件也是一个 `Piece`：`asset.id` 只在这个窗口里有效，名字是文件名，标签、评分这些是空的，`read_image` 照样能读。
@@ -1078,7 +1092,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.13.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.14.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1101,7 +1115,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.13，也照常加载 0.1 到 0.12 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.14，也照常加载 0.1 到 0.13 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上。
 

@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.13。
+/// SOOTY 插件接口 0.14。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.12 的插件照常能加载（旧接口在 v0.1/ 到 v0.12/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.13 的插件照常能加载（旧接口在 v0.1/ 到 v0.13/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -28,7 +28,10 @@
 /// 宿主下载、导入。
 /// 0.13 多了工作台（清单 [[commands]] 的 studio = true，studio-setup、compose、studio-image、studio-mesh，宿主接口的 measure-text）：
 /// 命令打开一个窗口，插件把交来的几张素材排成二维画面或三维场景，宿主画预览、让用户在预览上直接调、导出。
-package sooty:plugin@0.13.0;
+/// 0.14 多了工作台三维的拖着转带范围、滚轮推近（param-kind 的 orbit 改成带范围，多了 zoom）；
+/// 工作台二维画面分散着摆和排好的格子（canvas 的 free），素材拖角缩放了多少（piece 的 scale）；
+/// 认网址多了封面和清晰度（web-media 的 cover、variants）。
+package sooty:plugin@0.14.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -718,6 +721,15 @@ interface web-types {
         split(split-streams),
     }
 
+    /// 一种清晰度（接口 0.14 起），见 web-media 的 variants
+    record web-variant {
+        /// 给用户看的名字，越短越好：「1080P」「4K」「720P60」。要翻译的按界面语言写（环境变量 SOOTY_LOCALE）
+        label: string,
+        /// 存成什么格式，和 web-media 的 ext 一样
+        ext: string,
+        source: media-source,
+    }
+
     /// 网页上的一个素材
     record web-media {
         /// 素材名，不带扩展名（比如帖子的标题）。空的宿主照网址起名
@@ -731,6 +743,12 @@ interface web-types {
         annotation: string,
         /// 本插件的键值数据（字段的值也写在这里）
         extra: list<tuple<string, string>>,
+        /// 小图（接口 0.14 起）：视频的封面、图片的缩略图，存之前给用户看一眼。宿主照 [network] 下载，长边 400 像素上下就够，
+        /// 没有就不写（图片素材宿主会用它自己）
+        cover: option<download>,
+        /// 能挑的几种清晰度（接口 0.14 起），从好到差。用户挑了哪个宿主就存哪个（换掉 source 和 ext），默认第一个；
+        /// source、ext 写成和第一个一样。只有一种的不写
+        variants: list<web-variant>,
     }
 
     variant resolved {
@@ -767,6 +785,8 @@ interface studio {
         order: s32,
         /// 用户在预览上改过的、这张素材自己的字：(text-edit 的 key, 改成的字)。没改过的不在里面
         texts: list<tuple<string, string>>,
+        /// 用户在预览上拖角缩放了多少：1 是没动过，绕插件排的那块的中心缩放（接口 0.14 起）。画面的 free 是 false 时一直是 1
+        scale: f32,
     }
 
     /// 裁切：留下的那块的中心（占原图宽、高的比例，0–1）和放大倍数（1 是刚好铺满框，越大留得越少）
@@ -813,10 +833,13 @@ interface studio {
         toggle(bool),
         /// 「换一换」按钮：每点一次换一个随机数。arg 读到一个整数（文字写的），插件拿它当随机种子
         seed,
-        /// 三维：在预览上拖着转，左右、上下两个角度（弧度），给的是默认值。arg 读到「左右,上下」
-        orbit(tuple<f32, f32>),
+        /// 三维：在预览上拖着转，左右、上下两个角度（弧度），各给范围和默认值（step 不用；接口 0.13 只给默认值、不限范围）。
+        /// 往右拖左右的变小、往下拖上下的变大（东西跟着手转），转到 min、max 为止。arg 读到「左右,上下」
+        orbit(tuple<number-range, number-range>),
         /// 三维：在预览上点一下对焦，宿主写回点中的地方离相机多远（顺着相机看的方向量），给的是默认值。arg 读到这个距离
         focus(f32),
+        /// 三维（接口 0.14 起）：在预览上滚轮（触控板上两指捏合）推近拉远，给的是范围和默认值：倍数，1 是插件排好的远近，大于 1 是推近。arg 读到这个倍数
+        zoom(number-range),
     }
 
     /// 一个选项。disabled 的显示成灰的、不能选（比如素材太多、这种排法放不下）
@@ -881,6 +904,9 @@ interface studio {
         background: fill,
         /// 从下往上画，最多 5000 层
         layers: list<layer>,
+        /// 素材怎么拖（接口 0.14 起）：true 是分散着摆，拖到空处就放在那儿、能拖角缩放（宿主给 piece 的 offset、scale）；
+        /// false 是排好的格子，拖到另一张上换位置、拖到空处回原位，offset 一直是 0、scale 一直是 1。接口 0.13 的插件当成 true
+        free: bool,
     }
 
     /// 一层。组（kind 是 group）不画东西，它的子层用 parent 指向它；组要排在它所有子层前面。
@@ -1095,9 +1121,11 @@ interface studio {
         camera: camera,
         lens: option<lens>,
         floor: option<floor>,
-        /// 背景
+        /// 背景：和二维画面的 fill 一样，只是坐标按画面算（左上 (0, 0)、右下 (1, 1)，径向的 rx、ry 各占画面宽、高的比例）；
+        /// 不能是 pattern，渐变最多 16 个颜色。none 是透明底（导出 PNG 时留透明，地面的影子是半透明的黑）
         backdrop: fill,
-        /// 环境光绕竖轴转多少（弧度），反光跟着转
+        /// 环境光绕竖轴转多少（弧度，从上往下看逆时针），反光跟着转。环境光是拍产品的摄影棚：0 时主光在左前上方（+z 是前），
+        /// 前方偏右、略高的 (0.42, 0.38, 1) 方向有一道斜的长条光，朝 +z 的屏幕上反出的就是它。想让它正好反在屏幕上，照这个方向算转多少
         env-yaw: f32,
         /// 曝光，0 是不加不减，每加 1 亮一倍
         exposure: f32,
@@ -1117,7 +1145,7 @@ interface studio {
     record lens {
         /// 对焦在多远（顺着相机看的方向量）
         focus: f32,
-        /// 无穷远处糊成多大的圆，占画面高的比例；越大景深越浅
+        /// 无穷远处糊成的圆有多大（直径占画面高的比例）；越大景深越浅，0 是不糊
         blur: f32,
     }
 

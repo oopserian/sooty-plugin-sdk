@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.13）。
+//! SOOTY 插件 SDK（插件接口 0.14）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.13"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.14"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -976,7 +976,7 @@ impl CommandResult {
 /// 网页上的一个素材（接口 0.12 起）：`web_media("标题", "mp4", MediaSource::File(download(url)))`。
 /// `name` 不带扩展名，`ext` 是存成的格式（小写、不带点）。画面、声音分开的用 [`MediaSource::Split`]，`ext` 写 mp4
 pub fn web_media(name: impl Into<String>, ext: impl Into<String>, source: MediaSource) -> WebMedia {
-    WebMedia { name: name.into(), ext: ext.into(), source, url: String::new(), tags: vec![], annotation: String::new(), extra: vec![] }
+    WebMedia { name: name.into(), ext: ext.into(), source, url: String::new(), tags: vec![], annotation: String::new(), extra: vec![], cover: None, variants: vec![] }
 }
 
 impl WebMedia {
@@ -1394,14 +1394,13 @@ pub fn srgb_to_linear(c: f32) -> f32 {
 ///
 /// fn compose(_: &str, pieces: Vec<Piece>, _frame: Frame) -> Result<Scene, String> {
 ///     let gap = 24.0;
-///     let mut canvas = Canvas::new(gap + pieces.len() as f32 * (300.0 + gap), 400.0 + gap * 2.0, Fill::Solid(arg_color("bg").unwrap_or(0xF4EFE6FF)));
+///     // 散着摆：用户能把一张拖到空处、拖角缩放
+///     let mut canvas = Canvas::new(gap + pieces.len() as f32 * (300.0 + gap), 400.0 + gap * 2.0, Fill::Solid(arg_color("bg").unwrap_or(0xF4EFE6FF))).free(true);
 ///     for (i, p) in pieces.iter().enumerate() {
 ///         let x = gap + i as f32 * (300.0 + gap);
-///         canvas.push(
-///             Layer::piece(p.slot, 300.0, 400.0)
-///                 .transform(translate(x + p.offset_x, gap + p.offset_y))
-///                 .shadow(0.0, 4.0, 12.0, 0x0000002E),
-///         );
+///         // 拖开的加在排的位置上，缩放绕这一块的中心
+///         let place = then(then(translate(-150.0, -200.0), scale(p.scale, p.scale)), translate(x + 150.0 + p.offset_x, gap + 200.0 + p.offset_y));
+///         canvas.push(Layer::piece(p.slot, 300.0, 400.0).transform(place).shadow(0.0, 4.0, 12.0, 0x0000002E));
 ///     }
 ///     Ok(Scene::Canvas(canvas))
 /// }
@@ -1495,9 +1494,15 @@ pub mod studio {
     }
 
     impl Canvas {
-        /// 一张 width × height 的画面
+        /// 一张 width × height 的画面，素材排成格子（拖只能换位置）
         pub fn new(width: f32, height: f32, background: Fill) -> Canvas {
-            Canvas { width, height, background, layers: vec![] }
+            Canvas { width, height, background, layers: vec![], free: false }
+        }
+
+        /// 散着摆：用户能把素材拖到空处放下、拖角缩放，排的时候加上 [`Piece`] 的 `offset_x`、`offset_y`、`scale`
+        pub fn free(mut self, free: bool) -> Self {
+            self.free = free;
+            self
         }
 
         /// 加一层（画在已有的上面），返回它的序号：子层的 [`Layer::parent`] 写它
