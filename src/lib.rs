@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.11）。
+//! SOOTY 插件 SDK（插件接口 0.12）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.11"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.12"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -47,6 +47,7 @@ pub use bindings::sooty::plugin::types::{
     Series, Sheet, SimilarAsset, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
 };
+pub use bindings::sooty::plugin::web_types::{Download, MediaSource, Resolved, SplitStreams, WebMedia, WebPage};
 /// 本机推理的模型句柄（[`load_model`] 拿）。叫 OnnxModel 是为了和 3D 模型的 [`Model`] 分开
 pub use bindings::sooty::plugin::host::Model as OnnxModel;
 pub use bindings::{Analysis, Asset, AssetPatch, CommandResult, File, Guest, PanelContent, Thumbnail};
@@ -182,6 +183,14 @@ pub trait Plugin {
     fn read_text(_asset: Asset) -> Result<Vec<TextLine>, String> {
         Err(tr("这个插件不认文字", "This plugin doesn't read text").into())
     }
+
+    /// 能力 `[resolver]`（接口 0.12 起）：认出网页上的视频、图片，交回下载地址（用 [`web_media`]、[`download`] 建），
+    /// 文件由宿主下载、导入。用户把清单 `[resolver]` 里写的网址交给 SOOTY 时调它；`page.html` 是用户在浏览器里看到的网页（从浏览器里存的才有），
+    /// 有它时先从它里面找。要问网站就用 [`http_get`] 这些（域名要在清单 `[network]` 里）。不归你管的网页返回 [`Resolved::Pass`]。
+    /// 最多 60 秒
+    fn resolve(_page: WebPage) -> Result<Resolved, String> {
+        Ok(Resolved::Pass)
+    }
 }
 
 /// 把实现了 [`Plugin`] 的类型导出成 SOOTY 插件
@@ -309,6 +318,9 @@ macro_rules! register_plugin {
                     max_size: u32,
                 ) -> ::core::result::Result<$crate::TextureData, ::std::string::String> {
                     <$t as $crate::Plugin>::render_segment(file, &ext, segment, max_size)
+                }
+                fn resolve(page: $crate::WebPage) -> ::core::result::Result<$crate::Resolved, ::std::string::String> {
+                    <$t as $crate::Plugin>::resolve(page)
                 }
             }
             $crate::bindings::__export_sooty_plugin!(__SootyAdapter with_types_in $crate::bindings);
@@ -911,6 +923,61 @@ impl CommandResult {
     /// 只换原文件（接口 0.10 起，见 [`replace_file`]）
     pub fn replaced(replaced: Vec<ReplacedFile>, message: impl Into<String>) -> CommandResult {
         CommandResult { patches: vec![], message: Some(message.into()), new_files: vec![], replaced }
+    }
+}
+
+/// 网页上的一个素材（接口 0.12 起）：`web_media("标题", "mp4", MediaSource::File(download(url)))`。
+/// `name` 不带扩展名，`ext` 是存成的格式（小写、不带点）。画面、声音分开的用 [`MediaSource::Split`]，`ext` 写 mp4
+pub fn web_media(name: impl Into<String>, ext: impl Into<String>, source: MediaSource) -> WebMedia {
+    WebMedia { name: name.into(), ext: ext.into(), source, url: String::new(), tags: vec![], annotation: String::new(), extra: vec![] }
+}
+
+impl WebMedia {
+    /// 素材的来源网址（不写就是交来的网址），短链接这类最好写成网页本来的网址
+    pub fn url(mut self, url: impl Into<String>) -> Self {
+        self.url = url.into();
+        self
+    }
+    pub fn tag(mut self, tag: impl Into<String>) -> Self {
+        self.tags.push(tag.into());
+        self
+    }
+    pub fn tags<T: Into<String>>(mut self, tags: impl IntoIterator<Item = T>) -> Self {
+        self.tags.extend(tags.into_iter().map(Into::into));
+        self
+    }
+    pub fn annotation(mut self, s: impl Into<String>) -> Self {
+        self.annotation = s.into();
+        self
+    }
+    pub fn field(mut self, id: impl Into<String>, v: impl ToString) -> Self {
+        self.extra.push((id.into(), v.to_string()));
+        self
+    }
+}
+
+/// 要宿主下载的一个文件（接口 0.12 起）。域名要在清单 `[network]` 里
+pub fn download(url: impl Into<String>) -> Download {
+    Download { url: url.into(), headers: vec![], size: 0 }
+}
+
+impl Download {
+    /// 下载时带的请求头，比如 `.header("Referer", page_url)`
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
+    }
+    /// 文件多大（字节），显示进度用
+    pub fn size(mut self, bytes: u64) -> Self {
+        self.size = bytes;
+        self
+    }
+}
+
+impl MediaSource {
+    /// 画面、声音分开的两个文件，宿主下载完合成一个
+    pub fn split(video: Download, audio: Download) -> MediaSource {
+        MediaSource::Split(SplitStreams { video, audio })
     }
 }
 

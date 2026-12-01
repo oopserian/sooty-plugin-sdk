@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.11。
+/// SOOTY 插件接口 0.12。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.10 的插件照常能加载（旧接口在 v0.1/ 到 v0.10/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.11 的插件照常能加载（旧接口在 v0.1/ 到 v0.11/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -24,7 +24,9 @@
 /// 宿主留着换下来的文件，这次修改能撤销。
 /// 0.11 多了矢量动画（animation 的 scalable、independent、colors，render-frame-with）：Lottie 这类放多大都清楚、每帧单独画的动画，
 /// 宿主按显示的大小要图、可能几帧同时要；插件列出画面里能换的颜色，宿主按换过的颜色要图。
-package sooty:plugin@0.11.0;
+/// 0.12 多了认网址（resolve，清单的 [resolver]）：用户交给 SOOTY 一个网页的网址，插件认出网页上的视频、图片，交回下载地址，
+/// 宿主下载、导入。
+package sooty:plugin@0.12.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -677,6 +679,66 @@ interface types {
     }
 }
 
+/// 认网址（接口 0.12 起）用的类型
+interface web-types {
+    /// 用户要存的网页
+    record web-page {
+        /// 网址，http 或 https，和清单 [resolver] 里的某一条对得上
+        url: string,
+        /// 用户在浏览器里看到的这一页的 HTML（登录后才看得到的内容也在里面）。从浏览器里存的才有，粘贴网址这类没有。
+        /// 有它时先从它里面找，找不到再用 http-fetch 自己要
+        html: option<string>,
+    }
+
+    /// 要宿主下载的一个文件
+    record download {
+        /// https 网址，域名要在清单 [network] 里，跳转也按同样的规则检查
+        url: string,
+        /// 下载时带的请求头（Referer、User-Agent、Cookie 这些）。Host、Range、Content-Length、Connection 由宿主管，写了也不用
+        headers: list<tuple<string, string>>,
+        /// 文件多大（字节），显示进度用；不知道写 0
+        size: u64,
+    }
+
+    /// 画面和声音分开的两个文件
+    record split-streams {
+        /// 只有画面的
+        video: download,
+        /// 只有声音的
+        audio: download,
+    }
+
+    /// 素材的文件从哪来
+    variant media-source {
+        /// 一个完整的文件
+        file(download),
+        /// 画面、声音分开放的（分段的 MP4 这类）：宿主两个都下载完，不重新编码，合成一个文件
+        split(split-streams),
+    }
+
+    /// 网页上的一个素材
+    record web-media {
+        /// 素材名，不带扩展名（比如帖子的标题）。空的宿主照网址起名
+        name: string,
+        /// 存成什么格式：小写扩展名，不带点（mp4、jpg、png……）。split 的现在只能是 mp4
+        ext: string,
+        source: media-source,
+        /// 素材的来源网址。空的用 web-page 的 url；短链接这类最好写成网页本来的网址
+        url: string,
+        tags: list<string>,
+        annotation: string,
+        /// 本插件的键值数据（字段的值也写在这里）
+        extra: list<tuple<string, string>>,
+    }
+
+    variant resolved {
+        /// 不归本插件管（网址对得上，但这页上没有能存的东西），宿主问下一个认这个网址的插件
+        pass,
+        /// 网页上的素材，按网页上的顺序，最多 100 个。宿主一个个下载、导入
+        media(list<web-media>),
+    }
+}
+
 interface host {
     use types.{log-level, http-request, http-response, similar-asset, image, tensor, tensor-info};
 
@@ -754,6 +816,7 @@ world plugin {
     import host;
     use types.{asset, asset-patch, image, thumbnail, command-result, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line, frame-options};
     use host.{file};
+    use web-types.{web-page, resolved};
 
     /// 加载后调用一次
     export init: func() -> result<_, string>;
@@ -838,4 +901,9 @@ world plugin {
     /// 给 encoded 的宿主自己解、自己缩，max-size 不用管（存的是 JPEG、PNG、WebP 时原样给最快）；给 rgba 的长边不要比 max-size 大。
     /// 同一个文件会一段段连着要，读好的索引可以留在实例里，用文件指纹认出来。最多 15 秒
     export render-segment: func(file: borrow<file>, ext: string, segment: u32, max-size: u32) -> result<texture-data, string>;
+
+    /// 能力 resolver（接口 0.12 起）：认出这个网页上的视频、图片，交回下载地址。用户把网址交给 SOOTY 时，
+    /// 宿主按清单 [resolver] 挑插件调它。插件只认网页、问网站要地址，不下载文件：文件由宿主下载、合成、导入。
+    /// 可以联网（http-fetch）。最多 60 秒
+    export resolve: func(page: web-page) -> result<resolved, string>;
 }
