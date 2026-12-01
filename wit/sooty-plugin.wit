@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.12。
+/// SOOTY 插件接口 0.13。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.11 的插件照常能加载（旧接口在 v0.1/ 到 v0.11/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.12 的插件照常能加载（旧接口在 v0.1/ 到 v0.12/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -26,7 +26,9 @@
 /// 宿主按显示的大小要图、可能几帧同时要；插件列出画面里能换的颜色，宿主按换过的颜色要图。
 /// 0.12 多了认网址（resolve，清单的 [resolver]）：用户交给 SOOTY 一个网页的网址，插件认出网页上的视频、图片，交回下载地址，
 /// 宿主下载、导入。
-package sooty:plugin@0.12.0;
+/// 0.13 多了工作台（清单 [[commands]] 的 studio = true，studio-setup、compose、studio-image、studio-mesh，宿主接口的 measure-text）：
+/// 命令打开一个窗口，插件把交来的几张素材排成二维画面或三维场景，宿主画预览、让用户在预览上直接调、导出。
+package sooty:plugin@0.13.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -739,8 +741,437 @@ interface web-types {
     }
 }
 
+/// 工作台（接口 0.13 起）：清单里写了 studio = true 的命令不是点一下就跑完，而是打开一个工作台窗口。
+/// 插件把用户交来的几张素材排成一张二维画面（canvas）或一个三维场景（stage），只给数据；宿主来画预览，
+/// 让用户在预览上拖动、换位置、调裁切、改字，再导出成图片（有时间轴的导出成视频）或者存进素材库。
+/// 右边那一栏的参数由插件给（studio-setup），参数的值照旧用 arg 读。
+/// 这里的颜色一律是 0xRRGGBBAA（sRGB，没预乘透明度），和别处的 0xRRGGBB 不一样
+interface studio {
+    use types.{asset};
+
+    /// 交给插件的一张素材，带着用户在预览上调过的东西。pieces 的顺序就是用户排的顺序（在预览上拖到另一张上是两张换位置），插件按这个顺序排
+    record piece {
+        /// 宿主给的编号：这张素材在工作台里一直是这个号，换顺序、挪位置都不变。插件在画这张素材的图层、节点上写它（layer、node 的 slot），
+        /// 宿主才知道预览上哪块是哪张，用户才能拖它、换它、调裁切
+        slot: u32,
+        /// 从素材库外面打开的文件也是一个 asset：id 只在这次工作台里有效，名字是文件名，标签、评分这些是空的
+        asset: asset,
+        /// 视频多长（毫秒），图片是 none
+        duration-ms: option<u32>,
+        /// 用户调过的裁切，没调过是 none。画这张素材的 picture 用 fit 的 cover 时宿主照它取那一块，插件不用自己算
+        crop: option<crop>,
+        /// 用户在预览上把它拖到了别处：比插件排的位置挪了多少（画布的单位）。没挪过是 0
+        offset-x: f32,
+        offset-y: f32,
+        /// 叠放次序：越晚挪过的越大，没挪过是 0。插件按它从小到大往上画，一样大的照插件自己的顺序
+        order: s32,
+        /// 用户在预览上改过的、这张素材自己的字：(text-edit 的 key, 改成的字)。没改过的不在里面
+        texts: list<tuple<string, string>>,
+    }
+
+    /// 裁切：留下的那块的中心（占原图宽、高的比例，0–1）和放大倍数（1 是刚好铺满框，越大留得越少）
+    record crop {
+        cx: f32,
+        cy: f32,
+        zoom: f32,
+    }
+
+    /// 要画多大、画哪一刻
+    record frame {
+        /// 宿主要的图有多大（像素）。画面的比例由插件定，宿主把画面等比缩放进这个框
+        width: u32,
+        height: u32,
+        /// 有时间轴时画第几毫秒，没有是 none
+        time-ms: option<u32>,
+        /// 预览、拖动中、参数的小图时是 true，插件可以画得粗一点（少采样、不加颗粒）；导出时是 false
+        draft: bool,
+    }
+
+    /// 右边那一栏的一个参数。宿主一直给值：用户没动过时 arg 读到的是默认值
+    record param {
+        /// 用 arg(id) 读它的值
+        id: string,
+        /// 显示的名字，插件按界面语言给
+        name: string,
+        kind: param-kind,
+        /// 只在别的参数是这些值时才显示：(参数 id, 值)。同一个参数写几条是「是其中一个」，不同的参数都满足才显示。空的是一直显示
+        when: list<tuple<string, string>>,
+    }
+
+    variant param-kind {
+        /// 一排带小图的选项（风格这类）：宿主拿每个选项的值各调一次 compose 画小图。默认是第一个能选的，arg 读到选中的 value
+        styles(list<option-item>),
+        /// 分段按钮。默认是第一个能选的，arg 读到选中的 value
+        segment(list<option-item>),
+        /// 一排色点，给的是推荐的颜色（比如从素材里挑的），默认是第一个；宿主最后补一个让用户自己挑的。arg 读到「#RRGGBBAA」
+        color(list<u32>),
+        /// 一行字，给的是默认值。arg 读到用户填的字，可以是空的
+        text(string),
+        /// 滑块。arg 读到数（文字写的，比如「0.5」）
+        number(number-range),
+        /// 开关，给的是默认值。arg 读到「true」或「false」
+        toggle(bool),
+        /// 「换一换」按钮：每点一次换一个随机数。arg 读到一个整数（文字写的），插件拿它当随机种子
+        seed,
+        /// 三维：在预览上拖着转，左右、上下两个角度（弧度），给的是默认值。arg 读到「左右,上下」
+        orbit(tuple<f32, f32>),
+        /// 三维：在预览上点一下对焦，宿主写回点中的地方离相机多远（顺着相机看的方向量），给的是默认值。arg 读到这个距离
+        focus(f32),
+    }
+
+    /// 一个选项。disabled 的显示成灰的、不能选（比如素材太多、这种排法放不下）
+    record option-item {
+        value: string,
+        name: string,
+        disabled: bool,
+    }
+
+    record number-range {
+        min: f32,
+        max: f32,
+        step: f32,
+        /// 默认值
+        value: f32,
+    }
+
+    /// studio-setup 给的：右边那一栏有哪些参数、有没有时间轴、导出能挑哪几种尺寸
+    record setup {
+        /// 最多 32 个
+        params: list<param>,
+        /// 有时间轴的画面会动，导出成视频；none 是一张图
+        timeline: option<timeline>,
+        /// 导出尺寸，第一个是默认的，最多 16 个。空的时宿主给长边 2048、4096 像素两种
+        presets: list<preset>,
+    }
+
+    record timeline {
+        /// 1 毫秒到 10 分钟
+        duration-ms: u32,
+        /// 每秒几帧，1–120
+        fps: u32,
+    }
+
+    record preset {
+        id: string,
+        /// 显示的名字，空的时宿主按尺寸写
+        name: string,
+        size: size,
+    }
+
+    variant size {
+        /// 正好这么大（宽、高，像素）。画面的比例和它不一样时等比放进去，空出来的地方用画面的底色
+        fixed(tuple<u32, u32>),
+        /// 长边这么多像素，短边照画面的比例
+        long-edge(u32),
+    }
+
+    /// compose 给的：一张二维画面，或者一个三维场景
+    variant scene {
+        canvas(canvas),
+        stage(stage),
+    }
+
+    // ---- 二维 ----
+
+    /// 二维画面。单位插件自己定（一般按 frame 的宽高算），宿主把整张等比缩放到要的大小，线宽、投影、字号跟着一起缩放
+    record canvas {
+        /// 画面的宽、高，要是正数
+        width: f32,
+        height: f32,
+        background: fill,
+        /// 从下往上画，最多 5000 层
+        layers: list<layer>,
+    }
+
+    /// 一层。组（kind 是 group）不画东西，它的子层用 parent 指向它；组要排在它所有子层前面。
+    /// 同一个组里的层按列表的顺序从下往上画
+    record layer {
+        /// 在哪个组里：组那一层在 layers 里的序号（从 0 开始）。none 是在最外面
+        parent: option<u32>,
+        kind: layer-kind,
+        /// 这一层的坐标怎么放到上一级（组或者画布）里：6 个数 a b c d e f，和 SVG 的 matrix 一样，
+        /// x' = a·x + c·y + e，y' = b·x + d·y + f。空的是不动
+        transform: list<f32>,
+        /// 0–1。组的透明度作用在整组合起来的样子上
+        opacity: f32,
+        blend: blend-mode,
+        /// 只留下蒙版盖住的地方（异形边、圆角），坐标是这一层自己的（transform 之前）。组的蒙版裁整组
+        mask: option<mask>,
+        /// 投影，画在这一层底下，形状照这一层（组是整组合起来的外形，裁过蒙版的照裁过的）。
+        /// 偏移和模糊用画布的单位、不跟着这一层转，所以转过的东西影子也朝同一个方向。几条一起用：贴身一条加散开一条
+        shadows: list<shadow>,
+        /// 这一层画的是哪张素材（piece 的 slot）。写了的层宿主在预览上能拖、能换、能调裁切；一张素材写在它最外面的那层（组）上
+        slot: option<u32>,
+    }
+
+    variant layer-kind {
+        picture(picture),
+        text(text-block),
+        shape(shape),
+        group,
+    }
+
+    variant texture {
+        /// 一张素材（piece 的 slot）：宿主解码（视频取 frame.time-ms 那一刻），按要画多大取合适的大小
+        piece(u32),
+        /// 插件自己画的图，键插件自己起：宿主没有这个键的图时调 studio-image 要，键一样就当成同一张图
+        image(string),
+    }
+
+    /// 一张图画进 (0, 0) 到 (width, height) 的框里
+    record picture {
+        texture: texture,
+        width: f32,
+        height: f32,
+        fit: fit,
+    }
+
+    enum fit {
+        /// 铺满框，多的裁掉：素材照 piece 的 crop 取那一块，没调过取正中间
+        cover,
+        /// 整张放进框里，等比缩放、居中
+        contain,
+        /// 拉满框，不管比例（插件自己画的图用）
+        stretch,
+    }
+
+    variant fill {
+        none,
+        solid(u32),
+        linear(linear-gradient),
+        radial(radial-gradient),
+        /// 平铺一张插件自己画的小图（纸纹、颗粒这类）
+        pattern(pattern),
+    }
+
+    record gradient-stop {
+        /// 0–1
+        offset: f32,
+        color: u32,
+    }
+
+    record linear-gradient {
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        stops: list<gradient-stop>,
+    }
+
+    record radial-gradient {
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        stops: list<gradient-stop>,
+    }
+
+    record pattern {
+        /// studio-image 的键
+        key: string,
+        /// 一块占多大（这一层的单位），宿主照这个重复着铺
+        scale: f32,
+        opacity: f32,
+        blend: blend-mode,
+    }
+
+    /// 一条投影
+    record shadow {
+        dx: f32,
+        dy: f32,
+        /// 模糊的半径（高斯模糊的标准差的 2 倍，和 CSS 的 blur 一样）
+        blur: f32,
+        color: u32,
+    }
+
+    enum blend-mode {
+        normal,
+        multiply,
+        screen,
+        overlay,
+        soft-light,
+        darken,
+        lighten,
+    }
+
+    record shape {
+        geometry: geometry,
+        fill: fill,
+        stroke: option<stroke>,
+    }
+
+    variant geometry {
+        /// 左上角在 (0, 0)，四个角一样圆
+        rect(rect-geometry),
+        ellipse(ellipse-geometry),
+        /// 按非零环绕规则填
+        path(list<path-seg>),
+    }
+
+    record rect-geometry {
+        width: f32,
+        height: f32,
+        radius: f32,
+    }
+
+    record ellipse-geometry {
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+    }
+
+    variant path-seg {
+        move-to(tuple<f32, f32>),
+        line-to(tuple<f32, f32>),
+        /// 两个控制点、终点
+        cubic-to(tuple<f32, f32, f32, f32, f32, f32>),
+        close,
+    }
+
+    record stroke {
+        width: f32,
+        color: u32,
+        /// 虚线：画多长、空多长交替，空的是实线
+        dash: list<f32>,
+    }
+
+    variant mask {
+        /// 形状里面留下
+        shape(geometry),
+        /// 图不透明的地方留下（照透明度）
+        picture(picture),
+    }
+
+    /// 一段字，宿主来排（换行、字距、对齐、竖排）。左上角在 (0, 0)
+    record text-block {
+        /// 几段不同样子的字连在一起排，\n 换行
+        spans: list<text-span>,
+        /// 一行最宽多少（竖排时是一列最高多少），超过就换行；none 是只在 \n 处换行
+        max-width: option<f32>,
+        /// 每行在 max-width 里怎么对齐（没有 max-width 时照最宽的那行）
+        align: text-align,
+        /// 行高是字号的几倍
+        line-height: f32,
+        /// 竖排：字从上往下，一列列从右往左
+        vertical: bool,
+        /// 写了的字用户能在预览上点着改，改完宿主再调 compose
+        edit: option<text-edit>,
+    }
+
+    record text-span {
+        text: string,
+        /// 字体族名，几个用逗号隔开，最后可以写 serif、sans-serif、monospace。和 CSS 一样一个字一个字挑：前面的电脑上没有、
+        /// 或者有但没有这个字，就用后面的（"Didot, Songti SC, serif" 里英文用 Didot、中文用宋体）。都没有的从系统字体补
+        family: string,
+        size: f32,
+        /// 100–900，400 是常规、700 是粗体
+        weight: u16,
+        italic: bool,
+        color: u32,
+        /// 字距：每个字后面多空多少
+        tracking: f32,
+        /// 往上抬多少（数字后面小一号的单位这类）
+        baseline-shift: f32,
+    }
+
+    enum text-align {
+        start,
+        center,
+        end,
+    }
+
+    /// 改的字存在哪：slot 是 none 时存成参数 key 的值（arg(key) 读得到，不用在 params 里声明）；
+    /// 有 slot 时存进那张素材的 piece.texts 里（每张素材各自的一段字）
+    record text-edit {
+        key: string,
+        slot: option<u32>,
+    }
+
+    // ---- 三维 ----
+    // 长度的单位插件自己定，前后一致就行；y 朝上
+
+    record stage {
+        camera: camera,
+        lens: option<lens>,
+        floor: option<floor>,
+        /// 背景
+        backdrop: fill,
+        /// 环境光绕竖轴转多少（弧度），反光跟着转
+        env-yaw: f32,
+        /// 曝光，0 是不加不减，每加 1 亮一倍
+        exposure: f32,
+        /// 最多 256 个
+        nodes: list<node>,
+    }
+
+    record camera {
+        eye: tuple<f32, f32, f32>,
+        target: tuple<f32, f32, f32>,
+        /// 竖直方向的视角（弧度）；0 是正交相机，画面高 ortho-height
+        fov-y: f32,
+        ortho-height: f32,
+    }
+
+    /// 景深
+    record lens {
+        /// 对焦在多远（顺着相机看的方向量）
+        focus: f32,
+        /// 无穷远处糊成多大的圆，占画面高的比例；越大景深越浅
+        blur: f32,
+    }
+
+    /// 地面：不画地面本身，只画落在上面的软影子
+    record floor {
+        height: f32,
+        opacity: f32,
+        /// 主光从哪个方向照过来
+        light: tuple<f32, f32, f32>,
+        /// 灯多大（张角一半的正切），越大影子边越虚
+        light-size: f32,
+        /// 主光的影子、四周环境光的影子各多重（0–1）
+        key: f32,
+        ambient: f32,
+        /// 环境光的影子散多开
+        ambient-size: f32,
+    }
+
+    record node {
+        /// 网格的键，插件自己起：宿主没有这个键的网格时调 studio-mesh 要，键一样就当成同一个网格
+        mesh: string,
+        /// 4×4 矩阵，16 个数，列优先
+        transform: list<f32>,
+        surface: surface,
+        /// 这块画的是哪张素材（piece 的 slot），用户能在预览上把它换成别的
+        slot: option<u32>,
+        casts-shadow: bool,
+    }
+
+    record surface {
+        color: u32,
+        metallic: f32,
+        roughness: f32,
+        texture: option<texture>,
+        /// 自己发光的屏幕
+        screen: option<screen>,
+        /// 透明（玻璃这类），透明度照 color 的
+        blend: bool,
+    }
+
+    record screen {
+        texture: texture,
+        /// 贴图里用哪一块：左上、右下（0–1），整张是 (0, 0, 1, 1)
+        rect: tuple<f32, f32, f32, f32>,
+        /// 多亮，1 是图本来的亮度
+        glow: f32,
+        /// 磨砂屏：反光散开
+        matte: bool,
+    }
+}
+
 interface host {
     use types.{log-level, http-request, http-response, similar-asset, image, tensor, tensor-info};
+    use studio.{text-block};
 
     /// 只读的文件句柄
     resource file {
@@ -763,7 +1194,8 @@ interface host {
 
     /// 命令参数（接口 0.8 起）：这次运行命令前用户在表单里填的值（清单里这个命令的 [[commands.params]] 声明的）。
     /// choice 给选项的 id，number 给数（文字写的，比如「2048」「0.5」，宿主查过在 min、max 之间），text 给去掉前后空格的文字；
-    /// 空着没填、没声明、不是在 run-command 里调用时返回 none
+    /// 空着没填、没声明、不是在 run-command 里调用时返回 none。
+    /// 工作台（接口 0.13 起）的 studio-setup、compose 里读的是右边那一栏参数现在的值，见 studio 的 param
     arg: func(id: string) -> option<string>;
 
     /// 发一个 HTTP 请求。只能访问清单 [network] 里列出的域名，而且要用户在设置里允许过；
@@ -810,6 +1242,10 @@ interface host {
     /// 宿主用和预览一样的解码：JPEG、PNG、TIFF、WebP、BMP、GIF（第一帧）、HEIC、相机 RAW（里面存的大预览）。
     /// 只能读这次交给插件的素材；格式不认识、文件坏了返回错误
     read-image: func(id: string, max-size: u32) -> result<image, string>;
+
+    /// 工作台（接口 0.13 起）：这段字排好以后多宽、多高（画布的单位），和 compose 里画出来的一样。
+    /// 要先知道字多长再定别的东西多大时用（比如按字的长短配一块底）
+    measure-text: func(block: text-block) -> tuple<f32, f32>;
 }
 
 world plugin {
@@ -817,6 +1253,7 @@ world plugin {
     use types.{asset, asset-patch, image, thumbnail, command-result, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line, frame-options};
     use host.{file};
     use web-types.{web-page, resolved};
+    use studio.{piece, frame, setup, scene};
 
     /// 加载后调用一次
     export init: func() -> result<_, string>;
@@ -906,4 +1343,20 @@ world plugin {
     /// 宿主按清单 [resolver] 挑插件调它。插件只认网页、问网站要地址，不下载文件：文件由宿主下载、合成、导入。
     /// 可以联网（http-fetch）。最多 60 秒
     export resolve: func(page: web-page) -> result<resolved, string>;
+
+    /// 能力 commands（接口 0.13 起）：清单里写了 studio = true 的命令打开工作台时、交来的素材变了（加了、去掉了、换了顺序）时调用，
+    /// 给右边那一栏的参数、时间轴和导出尺寸。哪些选项能选、推荐什么颜色可以跟着素材变。最多 15 秒
+    export studio-setup: func(command: string, pieces: list<piece>) -> result<setup, string>;
+
+    /// 能力 commands（接口 0.13 起）：把 pieces 按现在的参数（用 arg 读）排成画面。打开时、每改一下参数、在预览上拖完一下、
+    /// 画参数的小图、导出的每一帧都会调，所以要快：只拼数据，解码、画都是宿主的事；自己画的图（studio-image）、网格（studio-mesh）
+    /// 用键缓存，键一样宿主就不再要。最多 15 秒
+    export compose: func(command: string, pieces: list<piece>, frame: frame) -> result<scene, string>;
+
+    /// 能力 commands（接口 0.13 起）：compose 里用到、宿主还没有的网格（node 的 mesh）。最多 15 秒
+    export studio-mesh: func(key: string) -> result<mesh, string>;
+
+    /// 能力 commands（接口 0.13 起）：compose 里用到、宿主还没有的图（texture 的 image、pattern 的 key），长边不超过 max-size。
+    /// 宿主按要画多大来要：预览时小、导出时大，插件照 max-size 画，放大导出也清楚。最多 15 秒
+    export studio-image: func(key: string, max-size: u32) -> result<image, string>;
 }

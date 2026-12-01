@@ -15,7 +15,7 @@ my-plugin/
 | --- | --- | --- | --- | --- |
 | 缩略图 | `[thumbnail]` | `generate_thumbnail` | 给清单里的格式出缩略图 | 0.1 |
 | 导入钩子 | `[import_hook]` | `on_import` | 素材导入以后，每批最多 500 个 | 0.1 |
-| 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」，换掉原文件（0.10） | 0.1 |
+| 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」，换掉原文件（0.10），打开工作台把几张素材排成一张（0.13，`studio_setup`、`compose`） | 0.1 |
 | 后台分析 | `[analyzer]` | `analyze` | SOOTY 空闲时把素材一个个交过来 | 0.3 |
 | 详情面板 | `[[panels]]` | `render_panel` | 详情面板显示这块时，插件给数据，宿主来画 | 0.3 |
 | 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.12.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.13.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.12.x` 对应清单里的 `api = "0.12"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.13.x` 对应清单里的 `api = "0.13"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.12.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.12"
+api = "0.13"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,11 +123,11 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.12"` |
+| `api` | 用的接口版本，比如 `"0.13"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
-| `category` | 分类：`formats`（缩略图、预览）、`info`（字段、后台分析、面板）、`ai`（用模型认东西、写东西）、`organize`（打标签、转格式这类整理）。不写按能力猜 |
+| `category` | 分类：`formats`（缩略图、预览）、`info`（字段、后台分析、面板）、`ai`（用模型认东西、写东西）、`organize`（打标签、转格式这类整理）、`create`（在工作台里把几张素材做成一张新图的）。不写按能力猜，有工作台命令的算 `create` |
 | `lang` | 清单本身用哪种语言写的，比如 `"zh-CN"`，见「多语言」 |
 
 再加上每种能力自己的一节（`[thumbnail]`、`[[commands]]`…，见下面）和 `[i18n.<语言>]` 翻译。
@@ -332,6 +332,58 @@ Ok(CommandResult::replaced(vec![replace_file(&a.id, smaller)], ""))
 - 不写 `message` 时宿主自己说换了几个、一共小了多少；写了的话接在后面。没换的原因（「已经够小了」这类）写在 `message` 里。
 - 不能和 `export`、`tray` 一起写。没写 `replace` 的命令返回的 `replaced` 宿主不收。
 - 要几张一起跑、显示进度的写上 `batch`：宿主几批同时交给插件，一批出错接着做别的批。
+
+#### 工作台（接口 0.13）
+
+```toml
+[[commands]]
+id = "arrange"
+title = "排成一张"
+studio = true
+pieces = { min = 2, max = 9 }    # 可省略：最少、最多几张，省略是 1 到 20，最多 50
+kinds = ["image"]                # 可省略：收哪几类素材（image、video），省略是只收图片
+```
+
+写了 `studio = true` 的命令不是点一下就跑完，而是打开一个工作台窗口：左边是大预览，右边一栏是插件给的参数，底下是导出和存进素材库。
+插件把交来的几张素材排成一张画面，只给数据；解码、画、导出都是宿主的事。用户在工作台里能：
+
+- 往窗口里拖图：落在空处是加一张，落在某一张上是换掉它；选中一张按删除去掉。张数超出 `pieces`、类别不在 `kinds` 里的宿主挡掉；
+- 在预览上把一张拖到另一张上，两张换位置；拖到空处就放在那儿（挨近别的图的边、画面的中线时吸一下）；
+- 双击一张调裁切，点能改的字直接改；
+- 导出 PNG、JPEG（有时间轴的导出视频），或者存进素材库（能撤销）。
+
+插件实现两个函数，用到自己画的图、三维网格的再实现两个：
+
+```rust
+use sooty_plugin_sdk::studio::*;
+
+fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
+    Ok(setup(vec![
+        param("style", tr("风格", "Style"), ParamKind::Styles(vec![choice("paper", tr("纸", "Paper")), choice("plain", tr("简洁", "Plain"))])),
+        param("gap", tr("间距", "Gap"), ParamKind::Number(NumberRange { min: 0.0, max: 80.0, step: 1.0, value: 24.0 })),
+        param("bg", tr("底色", "Background"), ParamKind::Color(vec![0xF4EFE6FF, 0x1E1E1EFF])),
+        param("shuffle", tr("换一换", "Shuffle"), ParamKind::Seed),
+    ]))
+}
+```
+
+- `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换）、
+  时间轴（`timeline`，有的导出成视频）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种）。
+  哪些选项能选（`disabled`）、推荐的颜色可以跟着素材变（比如从图里挑颜色，图用 `read_image` 读）。参数的值在 `compose` 里用 `arg` 读，
+  `arg_f32`、`arg_bool`、`arg_color`、`arg_seed` 读起来方便；用户没动过的读到默认值。`when` 让一个参数只在别的参数是某个值时出现：同一个参数写几次是「是其中一个」（`.when("layout", "grid").when("layout", "rows")`），不同的参数都要满足。
+- `compose`：把素材排成画面，返回 `Scene::Canvas`（二维）或 `Scene::Stage`（三维）。打开时、改一下参数、拖完一下、画 `Styles` 的小图（每个选项各一次，`frame.draft` 是 true）、
+  导出（有时间轴的每一帧）都会调，所以只拼数据、要快。例子见 SDK 里 `studio` 模块的开头。
+  - 画面的单位自己定，宿主整张等比缩放，线宽、投影、字号跟着缩放。`layers` 从下往上画；组摊平写：组排在它的子层前面，子层的 `parent` 写组的序号（`Canvas::push` 返回的）。
+  - 画素材用 `Layer::piece(slot, 宽, 高)`：铺满框，用户调过的裁切宿主照着取。素材那层（或者包着它的组）写上 `slot`，预览上才能拖、能换、能调裁切。
+  - 按 `pieces` 的顺序排；`offset_x`、`offset_y` 是用户把它拖开了多少，加在你排的位置上；`order` 大的画在上面。
+  - 能改的字写 `TextBlock::editable(key, slot)`：`slot` 是 None 的改完用 `arg(key)` 读，有 slot 的用那张的 `piece.text(key)` 读。
+  - 字由宿主排，`measure_text` 能先量出多宽多高。`family` 写字体名，几个用逗号隔开，最后写 `serif`、`sans-serif`、`monospace`。和 CSS 一样一个字一个字挑：前面的电脑上没有、或者有但没有这个字，就用后面的，所以英文字体后面接一个中文字体（`"Didot, Songti SC, serif"`），中文就不会掉到系统默认的字上；都没有的从系统字体补。用的是用户电脑上的字体。
+  - 投影（`Layer::shadow`）的偏移、模糊用画布的单位，不跟着那层转，转过的东西影子也朝一个方向。
+  - 颜色一律是 `0xRRGGBBAA`。最多 5000 层。
+- `studio_image(key, max_size)`：画面里用到的、插件自己画的图（纸纹、颗粒这类，`Layer::image`、`Fill::Pattern`），键自己起，宿主按键缓存；预览时要得小、导出时要得大，照 `max_size` 画。
+- `studio_mesh(key)`：三维场景里的网格（`node.mesh`），按键缓存。
+- 从 SOOTY 外面拖进来的文件也是一个 `Piece`：`asset.id` 只在这个窗口里有效，名字是文件名，标签、评分这些是空的，`read_image` 照样能读。
+- 运行时间：每次调用 15 秒。不能和 `export`、`tray`、`review`、`replace` 一起写，也不写 `[[commands.params]]`（参数由 `studio_setup` 给）。
 
 ### 后台分析（接口 0.3）
 
@@ -1009,7 +1061,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 | 环境变量、子进程 | 只有 `SOOTY_LOCALE`，没有子进程 |
 | 改素材 | 只能改交给插件的素材 |
 | 内存 | 每个实例 512 MB |
-| 运行时间 | 缩略图、面板、预览的每次调用 15 秒，导入钩子 30 秒，命令、认网址 60 秒，后台分析、标签建议、认文字每次 2 分钟；联网的插件面板 60 秒，导入钩子 2 分钟，命令、后台分析、标签建议 5 分钟 |
+| 运行时间 | 缩略图、面板、预览、工作台的每次调用 15 秒，导入钩子 30 秒，命令、认网址 60 秒，后台分析、标签建议、认文字每次 2 分钟；联网的插件面板 60 秒，导入钩子 2 分钟，命令、后台分析、标签建议 5 分钟 |
 | 崩溃 | 只影响这一次调用。插件按 panic=abort 编译，一处 panic 这次调用就整个失败，读文件的代码不要 panic |
 | 日志 | `info("…")`、`warn("…")`、`log(LogLevel::Debug, "…")` 写到 SOOTY 的日志里 |
 
@@ -1026,14 +1078,14 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.12.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.13.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
 - JavaScript：`jco componentize`
 - Python：`componentize-py`
 
-组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`read-text`、`render-segment`、`render-frame-with` 十八个函数（用不到的返回错误，`analyze` 返回 `skip`，`open-preview` 返回 `pass`），导入 `host` 接口。
+组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`read-text`、`render-segment`、`render-frame-with`、`studio-setup`、`compose`、`studio-mesh`、`studio-image` 二十二个函数（用不到的返回错误，`analyze` 返回 `skip`，`open-preview` 返回 `pass`），导入 `host` 接口。
 
 ### 用 C 写的库
 
@@ -1049,9 +1101,9 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.12，也照常加载 0.1 到 0.11 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.13，也照常加载 0.1 到 0.12 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上。
 
 ## 打包发布
 

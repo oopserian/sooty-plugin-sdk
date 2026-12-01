@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.12）。
+//! SOOTY 插件 SDK（插件接口 0.13）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.12"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.13"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -191,6 +191,30 @@ pub trait Plugin {
     fn resolve(_page: WebPage) -> Result<Resolved, String> {
         Ok(Resolved::Pass)
     }
+
+    /// 工作台（接口 0.13 起，清单 `[[commands]]` 里写了 `studio = true` 的命令）：打开工作台时、交来的素材变了时调用，
+    /// 给右边那一栏的参数、时间轴和导出尺寸（见 [`studio`]）。`pieces` 是用户排的顺序。最多 15 秒
+    fn studio_setup(command: &str, _pieces: Vec<studio::Piece>) -> Result<studio::Setup, String> {
+        Err(unknown_command(command))
+    }
+
+    /// 工作台（接口 0.13 起）：把 `pieces` 按现在的参数（用 [`arg`] 读）排成画面：二维的 [`studio::Scene::Canvas`]
+    /// 或三维的 [`studio::Scene::Stage`]。预览、每改一下参数、拖完一下、参数的小图、导出的每一帧都会调，要快：只拼数据，
+    /// 自己画的图、网格用键交给宿主（[`studio_image`](Plugin::studio_image)、[`studio_mesh`](Plugin::studio_mesh)），宿主会缓存。最多 15 秒
+    fn compose(command: &str, _pieces: Vec<studio::Piece>, _frame: studio::Frame) -> Result<studio::Scene, String> {
+        Err(unknown_command(command))
+    }
+
+    /// 工作台（接口 0.13 起）：[`compose`](Plugin::compose) 里用到、宿主还没有的网格。同一个键宿主只要一次。最多 15 秒
+    fn studio_mesh(key: &str) -> Result<Mesh, String> {
+        Err(format!("{}: {key}", tr("没有这个网格", "No such mesh")))
+    }
+
+    /// 工作台（接口 0.13 起）：[`compose`](Plugin::compose) 里用到、宿主还没有的图（纸纹、花纹这类插件自己画的），
+    /// 长边不超过 `max_size`。预览时要得小、导出时要得大，照 `max_size` 画，放大导出也清楚。最多 15 秒
+    fn studio_image(key: &str, _max_size: u32) -> Result<Image, String> {
+        Err(format!("{}: {key}", tr("没有这张图", "No such image")))
+    }
 }
 
 /// 把实现了 [`Plugin`] 的类型导出成 SOOTY 插件
@@ -322,6 +346,28 @@ macro_rules! register_plugin {
                 fn resolve(page: $crate::WebPage) -> ::core::result::Result<$crate::Resolved, ::std::string::String> {
                     <$t as $crate::Plugin>::resolve(page)
                 }
+                fn studio_setup(
+                    command: ::std::string::String,
+                    pieces: ::std::vec::Vec<$crate::studio::Piece>,
+                ) -> ::core::result::Result<$crate::studio::Setup, ::std::string::String> {
+                    <$t as $crate::Plugin>::studio_setup(&command, pieces)
+                }
+                fn compose(
+                    command: ::std::string::String,
+                    pieces: ::std::vec::Vec<$crate::studio::Piece>,
+                    frame: $crate::studio::Frame,
+                ) -> ::core::result::Result<$crate::studio::Scene, ::std::string::String> {
+                    <$t as $crate::Plugin>::compose(&command, pieces, frame)
+                }
+                fn studio_mesh(key: ::std::string::String) -> ::core::result::Result<$crate::Mesh, ::std::string::String> {
+                    <$t as $crate::Plugin>::studio_mesh(&key)
+                }
+                fn studio_image(
+                    key: ::std::string::String,
+                    max_size: u32,
+                ) -> ::core::result::Result<$crate::Image, ::std::string::String> {
+                    <$t as $crate::Plugin>::studio_image(&key, max_size)
+                }
             }
             $crate::bindings::__export_sooty_plugin!(__SootyAdapter with_types_in $crate::bindings);
         };
@@ -423,7 +469,8 @@ pub fn setting(id: &str) -> Option<String> {
 
 /// 用户运行命令前在表单里填的参数（接口 0.8 起，清单 `[[commands.params]]` 里声明的）：选项是选中的那个的 id，
 /// 数字、文字去掉了前后空格。空着没填的是 None。宿主交之前查过：选项一定是清单里的一个，数字在 `min`、`max` 之间。
-/// 只在 [`Plugin::run_command`] 里有值
+/// 在 [`Plugin::run_command`] 里有值；工作台（接口 0.13 起）的 [`Plugin::studio_setup`]、[`Plugin::compose`] 里读的是
+/// 右边那一栏参数现在的值（用户没动过的是默认值），数字、开关、颜色用 [`studio::arg_f32`] 这几个读方便
 pub fn arg(id: &str) -> Option<String> {
     bindings::sooty::plugin::host::arg(id)
 }
@@ -1337,4 +1384,311 @@ impl Mesh {
 /// sRGB 的颜色分量（0–1）换成线性的。材质的颜色要线性的，MTL、FBX 里存的多半是 sRGB
 pub fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// 工作台（接口 0.13 起）：清单 `[[commands]]` 里写了 `studio = true` 的命令打开一个窗口，插件把交来的几张素材（[`Piece`](studio::Piece)）
+/// 排成画面，宿主画预览、让用户在预览上直接调、导出。这里是用到的类型和拼画面的小工具。颜色一律是 `0xRRGGBBAA`。
+///
+/// ```ignore
+/// use sooty_plugin_sdk::studio::*;
+///
+/// fn compose(_: &str, pieces: Vec<Piece>, _frame: Frame) -> Result<Scene, String> {
+///     let gap = 24.0;
+///     let mut canvas = Canvas::new(gap + pieces.len() as f32 * (300.0 + gap), 400.0 + gap * 2.0, Fill::Solid(arg_color("bg").unwrap_or(0xF4EFE6FF)));
+///     for (i, p) in pieces.iter().enumerate() {
+///         let x = gap + i as f32 * (300.0 + gap);
+///         canvas.push(
+///             Layer::piece(p.slot, 300.0, 400.0)
+///                 .transform(translate(x + p.offset_x, gap + p.offset_y))
+///                 .shadow(0.0, 4.0, 12.0, 0x0000002E),
+///         );
+///     }
+///     Ok(Scene::Canvas(canvas))
+/// }
+/// ```
+pub mod studio {
+    pub use crate::bindings::sooty::plugin::studio::*;
+
+    /// 这段字排好以后多宽、多高（画布的单位），和画出来的一样
+    pub fn measure_text(block: &TextBlock) -> (f32, f32) {
+        crate::bindings::sooty::plugin::host::measure_text(block)
+    }
+
+    /// 文字参数现在的值，没有是空的
+    pub fn arg_str(id: &str) -> String {
+        super::arg(id).unwrap_or_default()
+    }
+
+    /// 滑块参数现在的值
+    pub fn arg_f32(id: &str) -> Option<f32> {
+        super::arg(id)?.trim().parse().ok()
+    }
+
+    /// 开关参数现在的值
+    pub fn arg_bool(id: &str) -> bool {
+        super::arg(id).is_some_and(|v| v.trim() == "true")
+    }
+
+    /// 「换一换」参数现在的随机种子
+    pub fn arg_seed(id: &str) -> u64 {
+        super::arg(id).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+    }
+
+    /// 颜色参数现在的值（0xRRGGBBAA）。宿主给的是「#RRGGBBAA」，也认「#RRGGBB」
+    pub fn arg_color(id: &str) -> Option<u32> {
+        parse_color(&super::arg(id)?)
+    }
+
+    /// 「#RRGGBBAA」「#RRGGBB」换成 0xRRGGBBAA
+    pub fn parse_color(s: &str) -> Option<u32> {
+        let h = s.trim().trim_start_matches('#');
+        let v = u32::from_str_radix(h, 16).ok()?;
+        match h.len() {
+            8 => Some(v),
+            6 => Some(v << 8 | 0xFF),
+            _ => None,
+        }
+    }
+
+    impl Piece {
+        /// 宽高比（宽 / 高），不知道尺寸时当成 1
+        pub fn aspect(&self) -> f32 {
+            if self.asset.width == 0 || self.asset.height == 0 { 1.0 } else { self.asset.width as f32 / self.asset.height as f32 }
+        }
+
+        /// 用户在预览上给这张素材改过的字（[`TextBlock::editable`] 的 key）
+        pub fn text(&self, key: &str) -> Option<&str> {
+            self.texts.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        }
+    }
+
+    /// 2×3 的变换：a b c d e f，和 SVG 的 matrix 一样（x' = a·x + c·y + e，y' = b·x + d·y + f）
+    pub type Affine = [f32; 6];
+
+    /// 不动
+    pub const IDENTITY: Affine = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+    pub fn translate(x: f32, y: f32) -> Affine {
+        [1.0, 0.0, 0.0, 1.0, x, y]
+    }
+
+    pub fn scale(sx: f32, sy: f32) -> Affine {
+        [sx, 0.0, 0.0, sy, 0.0, 0.0]
+    }
+
+    /// 绕原点转（弧度，顺时针，因为 y 朝下）
+    pub fn rotate(rad: f32) -> Affine {
+        let (s, c) = rad.sin_cos();
+        [c, s, -s, c, 0.0, 0.0]
+    }
+
+    /// 绕 (cx, cy) 转
+    pub fn rotate_about(rad: f32, cx: f32, cy: f32) -> Affine {
+        then(then(translate(-cx, -cy), rotate(rad)), translate(cx, cy))
+    }
+
+    /// 先做 first，再做 second
+    pub fn then(first: Affine, second: Affine) -> Affine {
+        let [a, b, c, d, e, f] = first;
+        let [a2, b2, c2, d2, e2, f2] = second;
+        [a2 * a + c2 * b, b2 * a + d2 * b, a2 * c + c2 * d, b2 * c + d2 * d, a2 * e + c2 * f + e2, b2 * e + d2 * f + f2]
+    }
+
+    impl Canvas {
+        /// 一张 width × height 的画面
+        pub fn new(width: f32, height: f32, background: Fill) -> Canvas {
+            Canvas { width, height, background, layers: vec![] }
+        }
+
+        /// 加一层（画在已有的上面），返回它的序号：子层的 [`Layer::parent`] 写它
+        pub fn push(&mut self, layer: Layer) -> u32 {
+            self.layers.push(layer);
+            self.layers.len() as u32 - 1
+        }
+    }
+
+    impl Layer {
+        /// 一层，不变换、不透明、正常混合
+        pub fn new(kind: LayerKind) -> Layer {
+            Layer { parent: None, kind, transform: vec![], opacity: 1.0, blend: BlendMode::Normal, mask: None, shadows: vec![], slot: None }
+        }
+
+        /// 一张素材铺满 width × height 的框（fit 是 cover，用户调过的裁切宿主照着取），这一层记着是哪张素材
+        pub fn piece(slot: u32, width: f32, height: f32) -> Layer {
+            Layer::new(LayerKind::Picture(Picture { texture: Texture::Piece(slot), width, height, fit: Fit::Cover })).slot(slot)
+        }
+
+        /// 插件自己画的图（[`Plugin::studio_image`](super::Plugin::studio_image) 给）拉满 width × height 的框
+        pub fn image(key: impl Into<String>, width: f32, height: f32) -> Layer {
+            Layer::new(LayerKind::Picture(Picture { texture: Texture::Image(key.into()), width, height, fit: Fit::Stretch }))
+        }
+
+        pub fn text(block: TextBlock) -> Layer {
+            Layer::new(LayerKind::Text(block))
+        }
+
+        pub fn shape(geometry: Geometry, fill: Fill) -> Layer {
+            Layer::new(LayerKind::Shape(Shape { geometry, fill, stroke: None }))
+        }
+
+        /// 组：自己不画，子层用 [`parent`](Layer::parent) 指向它
+        pub fn group() -> Layer {
+            Layer::new(LayerKind::Group)
+        }
+
+        /// 放进序号是 `index` 的组里（[`Canvas::push`] 返回的）
+        pub fn parent(mut self, index: u32) -> Self {
+            self.parent = Some(index);
+            self
+        }
+
+        pub fn transform(mut self, m: Affine) -> Self {
+            self.transform = m.to_vec();
+            self
+        }
+
+        pub fn opacity(mut self, opacity: f32) -> Self {
+            self.opacity = opacity;
+            self
+        }
+
+        pub fn blend(mut self, blend: BlendMode) -> Self {
+            self.blend = blend;
+            self
+        }
+
+        pub fn mask(mut self, mask: Mask) -> Self {
+            self.mask = Some(mask);
+            self
+        }
+
+        /// 加一条投影（偏移、模糊用画布的单位，不跟着这一层转）
+        pub fn shadow(mut self, dx: f32, dy: f32, blur: f32, color: u32) -> Self {
+            self.shadows.push(Shadow { dx, dy, blur, color });
+            self
+        }
+
+        /// 这一层画的是哪张素材
+        pub fn slot(mut self, slot: u32) -> Self {
+            self.slot = Some(slot);
+            self
+        }
+
+        /// 形状加一圈描边（不是形状的层不管）
+        pub fn stroke(mut self, width: f32, color: u32) -> Self {
+            if let LayerKind::Shape(s) = &mut self.kind {
+                s.stroke = Some(Stroke { width, color, dash: vec![] });
+            }
+            self
+        }
+    }
+
+    /// 左上角在 (0, 0) 的矩形
+    pub fn rect(width: f32, height: f32, radius: f32) -> Geometry {
+        Geometry::Rect(RectGeometry { width, height, radius })
+    }
+
+    pub fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32) -> Geometry {
+        Geometry::Ellipse(EllipseGeometry { cx, cy, rx, ry })
+    }
+
+    /// 一段字：常规粗细、不斜、黑色
+    pub fn span(text: impl Into<String>, family: impl Into<String>, size: f32) -> TextSpan {
+        TextSpan { text: text.into(), family: family.into(), size, weight: 400, italic: false, color: 0x000000FF, tracking: 0.0, baseline_shift: 0.0 }
+    }
+
+    impl TextSpan {
+        pub fn weight(mut self, weight: u16) -> Self {
+            self.weight = weight;
+            self
+        }
+        pub fn italic(mut self) -> Self {
+            self.italic = true;
+            self
+        }
+        pub fn color(mut self, color: u32) -> Self {
+            self.color = color;
+            self
+        }
+        pub fn tracking(mut self, tracking: f32) -> Self {
+            self.tracking = tracking;
+            self
+        }
+        pub fn shift(mut self, up: f32) -> Self {
+            self.baseline_shift = up;
+            self
+        }
+    }
+
+    /// 几段字连在一起：左对齐、行高 1.25 倍、只在 \n 处换行
+    pub fn text(spans: Vec<TextSpan>) -> TextBlock {
+        TextBlock { spans, max_width: None, align: TextAlign::Start, line_height: 1.25, vertical: false, edit: None }
+    }
+
+    impl TextBlock {
+        pub fn max_width(mut self, w: f32) -> Self {
+            self.max_width = Some(w);
+            self
+        }
+        pub fn align(mut self, align: TextAlign) -> Self {
+            self.align = align;
+            self
+        }
+        pub fn line_height(mut self, times: f32) -> Self {
+            self.line_height = times;
+            self
+        }
+        pub fn vertical(mut self) -> Self {
+            self.vertical = true;
+            self
+        }
+        /// 用户能在预览上点着改：`slot` 是 None 时改的字用 `arg(key)` 读，有 slot 时用那张素材的 [`Piece::text`] 读
+        pub fn editable(mut self, key: impl Into<String>, slot: Option<u32>) -> Self {
+            self.edit = Some(TextEdit { key: key.into(), slot });
+            self
+        }
+    }
+
+    /// 右边那一栏的一个参数
+    pub fn param(id: impl Into<String>, name: impl Into<String>, kind: ParamKind) -> Param {
+        Param { id: id.into(), name: name.into(), kind, when: vec![] }
+    }
+
+    impl Param {
+        /// 只在参数 `id` 是 `value` 时显示。同一个 `id` 调几次是「是其中一个」，不同的 `id` 都要满足
+        pub fn when(mut self, id: impl Into<String>, value: impl Into<String>) -> Self {
+            self.when.push((id.into(), value.into()));
+            self
+        }
+    }
+
+    /// 一个选项
+    pub fn choice(value: impl Into<String>, name: impl Into<String>) -> OptionItem {
+        OptionItem { value: value.into(), name: name.into(), disabled: false }
+    }
+
+    impl OptionItem {
+        pub fn disabled(mut self, disabled: bool) -> Self {
+            self.disabled = disabled;
+            self
+        }
+    }
+
+    /// 只有参数、没有时间轴、导出尺寸用宿主默认的
+    pub fn setup(params: Vec<Param>) -> Setup {
+        Setup { params, timeline: None, presets: vec![] }
+    }
+
+    impl Setup {
+        /// 画面会动：多长、每秒几帧，导出成视频
+        pub fn timeline(mut self, duration_ms: u32, fps: u32) -> Self {
+            self.timeline = Some(Timeline { duration_ms, fps });
+            self
+        }
+        /// 加一种导出尺寸，先加的是默认的
+        pub fn preset(mut self, id: impl Into<String>, name: impl Into<String>, size: Size) -> Self {
+            self.presets.push(Preset { id: id.into(), name: name.into(), size });
+            self
+        }
+    }
 }
