@@ -197,7 +197,7 @@ batch = 1                              # 可省略：选多了分批交，每批
 - 详情面板里一个命令一行，只显示图标和 `title`，所以 `title` 要自己说清楚做什么：写「读取相机信息」，别只写「读取」。
 - `extensions` 不写就是什么素材都能用。写了的话，选中的素材里没有这些格式时不显示这个命令；格式混在一起时只把这些格式的交过来。不分大小写，带不带点都行。
 - `batch`：一个个处理、选多了会超时或者内存不够的命令写上。宿主分批调用，结果合成一次修改；中途一批出错就停下，前面做好的留着。
-- 返回的 `message` 显示成通知；不写的话宿主自己说改了几个。命令做的修改和生成的新素材都能撤销。
+- 返回的 `message` 显示成通知；不写的话宿主自己说改了几个。通知开头画这次改到的素材的小图（新生成的在前，什么都没改的画交给你的那些），`message` 里不用再写是哪几个文件。命令做的修改和生成的新素材都能撤销。
 
 #### 放进菜单栏的命令
 
@@ -264,8 +264,48 @@ fn run_command(command: &str, assets: Vec<Asset>) -> Result<CommandResult, Strin
 ```
 
 - `arg(id)` 只在 `run_command` 里有值。交过来的值宿主查过：选项一定是清单里的一个，数字在 `min`、`max` 之间，前后的空格去掉了。
+- 表单打开时填的是用户上次填的（宿主记着），对不上清单了（改了范围、去掉了选项）用默认值。
 - 菜单栏的命令不弹表单，用默认值跑。
 - 清单写错（id 重复、默认值不在选项里）插件加载不了，日志里有原因。
+
+接口 0.10 起参数还能这样写：
+
+```toml
+[[commands.params]]
+id = "size"
+name = "长边"
+type = "number"
+presets = [3840, 2560, 1920]     # 常用的几档（最多 5 档，要在 min、max 之间）：排成一排，前面一档是空着（名字是 placeholder），后面一档「自定」
+placeholder = "原尺寸"
+
+[[commands.params]]
+id = "strip"
+name = "去掉拍摄信息"
+type = "toggle"                  # 一个勾，交给插件的是 "true" 或 "false"；default 可写 true，省略是不勾
+hint = "位置、相机型号"          # 淡一点的一句说明：勾的跟在名字后面，别的写在控件下面；哪种参数都能写
+```
+
+#### 批量窗口（接口 0.10）
+
+```toml
+[[commands]]
+id = "compress"
+title = "压缩图片"
+review = true
+action = "压缩"                  # 按钮上的动作，宿主配上个数写成「压缩 12 个」；省略是「运行」
+batch = 1
+```
+
+写了 `review = true` 的命令不弹表单，在一个大一点的窗口里跑：上面一格格排着交给它的素材（点一张看大图），下面是参数；
+跑的时候每做完一批，那几格写上结果（小了多少、原样、没成），能停下、能关掉窗口在后台接着做；做完了点一张拖中间的线比前后，能整批撤销。
+
+- 适合一次处理很多张、做完想看看效果的命令（压缩、换格式）。写上 `batch`，一张张的结果才出得快。
+- 一张的结果宿主自己看出来：返回了 `replaced` 或者从它生成了 `new_files` 的算做好了，都没有的算原样，
+  原样的原因写在 `message` 里（「已经够小了」），点开那张时显示；几张说的一样的话宿主合成一句、写上几次。
+- `replace = true` 的命令在窗口里多一行「存成」：另存一份（插件给的内容导入成新素材，放在原图所在的文件夹，标签、备注跟着原图，原文件不动）
+  或者替换原图。第一次是另存一份，之后记住用户上次选的。插件不用管选了哪种，照样返回 `replaced`。
+  按钮上写着个数，所以超过 20 个也不再另问。
+- 不能和 `export`、`tray` 一起写。
 
 #### 换原文件（接口 0.10）
 
@@ -287,7 +327,7 @@ Ok(CommandResult::replaced(vec![replace_file(&a.id, smaller)], ""))
 写了 `replace = true` 的命令能把交给它的素材的原文件换成新的（压缩、去掉拍摄信息这类）：
 
 - 只换这次交给插件的素材，一个素材只认第一份；空的、和原来一模一样的不换；原来是图片的，换上的要还是同一种格式（看文件头，不看扩展名），不然不换、告诉用户。
-- 宿主换完重读尺寸、大小、缩略图和颜色，记成一次修改。换下来的原文件临时留着，撤销时换回去；关掉 SOOTY 以后就清掉了，所以只在这之前能撤销。超过 20 个时宿主先问用户一声。
+- 宿主换完重读尺寸、大小、缩略图和颜色，记成一次修改。换下来的原文件临时留着，撤销时换回去；关掉 SOOTY 以后就清掉了，所以只在这之前能撤销。超过 20 个时宿主先问用户一声（在批量窗口里跑的不问，见上面）。
 - 不写 `message` 时宿主自己说换了几个、一共小了多少；写了的话接在后面。没换的原因（「已经够小了」这类）写在 `message` 里。
 - 不能和 `export`、`tray` 一起写。没写 `replace` 的命令返回的 `replaced` 宿主不收。
 - 要几张一起跑、显示进度的写上 `batch`：宿主几批同时交给插件，一批出错接着做别的批。
@@ -854,7 +894,7 @@ name = "Size Tags"
 description = "Tags items over 10 MB with “大文件”"
 summary = "Spot large files at a glance"
 
-[i18n.en.commands.tag-big]          # 按命令 id：title、description
+[i18n.en.commands.tag-big]          # 按命令 id：title、description、action（0.10）
 title = "Tag Large Files"
 
 [i18n.en.fields]                    # 按字段 id，只有 name
@@ -869,7 +909,7 @@ reason = "Sends thumbnails to the model API to get descriptions"
 [i18n.en.panels]                    # 按面板 id，只有 title
 scores.title = "Sharpness by Area"
 
-[i18n.en.commands.export.params.size]          # 命令参数：name、placeholder、unit
+[i18n.en.commands.export.params.size]          # 命令参数：name、placeholder、unit、hint（0.10）
 name = "Long edge"
 
 [i18n.en.commands.export.params.format]        # 选项按 id
