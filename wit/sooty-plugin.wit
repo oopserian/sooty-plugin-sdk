@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.10。
+/// SOOTY 插件接口 0.11。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.9 的插件照常能加载（旧接口在 v0.1/ 到 v0.9/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.10 的插件照常能加载（旧接口在 v0.1/ 到 v0.10/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -22,7 +22,9 @@
 /// 0.9 多了长页（preview 的 long-page、render-segment）：一张很长的图切成一段段，宿主连着排、滚到哪里要哪段，存下来的网页用它。
 /// 0.10 多了换原文件（command-result 的 replaced，清单 [[commands]] 的 replace = true）：命令把交给它的素材的原文件换成新内容，
 /// 宿主留着换下来的文件，这次修改能撤销。
-package sooty:plugin@0.10.0;
+/// 0.11 多了矢量动画（animation 的 scalable、independent、colors，render-frame-with）：Lottie 这类放多大都清楚、每帧单独画的动画，
+/// 宿主按显示的大小要图、可能几帧同时要；插件列出画面里能换的颜色，宿主按换过的颜色要图。
+package sooty:plugin@0.11.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -221,6 +223,27 @@ interface types {
         loops: u32,
         /// 缩略图用哪一帧（从 0 开始），超出范围用第 0 帧。开头是空白、淡入的动画（Lottie 常见）可以挑中间的一帧
         poster: u32,
+        /// （接口 0.11 起）矢量动画（Lottie 这类），放多大都清楚：宿主按显示的大小要图，render-frame 的 max-size 可以比 width、height 大，
+        /// 插件就画那么大；缩略图也按缩略图的大小画。一帧帧存好的位图（GIF 这类）写 false，max-size 照旧不超过画面的大小
+        scalable: bool,
+        /// （接口 0.11 起）每一帧都能单独画，和前后帧无关、跳着要也一样快：宿主可以几帧同时要（同一个插件开几个实例）、
+        /// 跳着要。后一帧叠在前一帧上的（GIF 这类）写 false，宿主照旧一次要一帧、尽量从前往后要
+        independent: bool,
+        /// （接口 0.11 起）画面里用到、能换掉的颜色（0xRRGGBB，不带透明度），按在画面里占得多少排（占得多的在前），最多 64 种，没有就给空。
+        /// 宿主让用户换，再用 render-frame-with 按换过的颜色要图
+        colors: list<u32>,
+    }
+
+    /// 换掉一种颜色（接口 0.11 起）：把 open-preview 给的 colors 里的 old 换成 new，都是 0xRRGGBB。透明度照原来的
+    record color-swap {
+        old: u32,
+        new: u32,
+    }
+
+    /// 画一帧时用户做的调整（接口 0.11 起），render-frame-with 用。以后加别的调整也加在这里
+    record frame-options {
+        /// 换哪几种颜色，old 都是 colors 里的、不重复，最多 64 个
+        colors: list<color-swap>,
     }
 
     /// 一块单元格（接口 0.6 起）：从第 row 行、第 column 列开始，往下 rows 行、往右 columns 列。
@@ -729,7 +752,7 @@ interface host {
 
 world plugin {
     import host;
-    use types.{asset, asset-patch, image, thumbnail, command-result, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line};
+    use types.{asset, asset-patch, image, thumbnail, command-result, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line, frame-options};
     use host.{file};
 
     /// 加载后调用一次
@@ -766,9 +789,13 @@ world plugin {
     export render-page: func(file: borrow<file>, ext: string, page: u32, max-size: u32) -> result<image, string>;
 
     /// 能力 preview（接口 0.6 起）：把动画的第 frame 帧（从 0 开始）画成一整张图：前面的帧按格式的规则叠好以后，这一帧显示出来的样子，
-    /// 没画到的地方透明。长边不超过 max-size（比画面大时按画面的大小给）。宿主多半从头往后一帧帧要，拖进度条时也会跳着要；
+    /// 没画到的地方透明。长边不超过 max-size（比画面大时按画面的大小给；接口 0.11 起 scalable 的动画按 max-size 画）。宿主多半从头往后一帧帧要，拖进度条时也会跳着要；
     /// 解码器的状态可以留在实例里，用文件大小和开头、结尾的字节认出是同一个文件。最多 15 秒
     export render-frame: func(file: borrow<file>, ext: string, frame: u32, max-size: u32) -> result<image, string>;
+
+    /// 能力 preview（接口 0.11 起）：和 render-frame 一样，按 options 里的调整画（现在只有换颜色）。宿主只在用户调整过时调它，
+    /// options 是空的时候和 render-frame 画的一样。换颜色要把渐变、描边里的同一种颜色一起换掉。最多 15 秒
+    export render-frame-with: func(file: borrow<file>, ext: string, frame: u32, max-size: u32, options: frame-options) -> result<image, string>;
 
     /// 能力 suggest（接口 0.6 起）：用户要标签建议时（详情面板里点「建议标签」）调用，给交来的素材建议标签。
     /// 只给建议，不改素材：宿主把建议列出来，用户挑中的才加上。known-tags 是素材库里用得最多的标签（最多 300 个，从多到少），

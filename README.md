@@ -5,7 +5,7 @@
 | 目录 | 是什么 |
 | --- | --- |
 | [`PLUGINS.md`](PLUGINS.md) | 开发指南：清单怎么写、每种能力怎么用、沙箱的限制、怎么打包发布 |
-| [`wit/`](wit/) | 插件接口 `sooty:plugin@0.10.0`，旧版接口在 `wit/v0.1/` 到 `wit/v0.9/` |
+| [`wit/`](wit/) | 插件接口 `sooty:plugin@0.11.0`，旧版接口在 `wit/v0.1/` 到 `wit/v0.10/` |
 | [`src/`](src/) | Rust SDK（crate `sooty-plugin-sdk`） |
 | [`template/`](template/) | 插件模板：给大于 10 MB 的素材打上「大文件」标签 |
 
@@ -13,10 +13,10 @@
 
 ```toml
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.10.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.11.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.10.x` 对应清单里的 `api = "0.10"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.11.x` 对应清单里的 `api = "0.11"`。
 
 ## 许可证
 
@@ -24,4 +24,4 @@ MIT（见 [`LICENSE`](LICENSE)）。你写的插件归你，开源、闭源、�
 
 ## English
 
-Everything needed to write plugins for [SOOTY](https://sooty.app), a local-first asset manager: the WIT interface (`sooty:plugin@0.10.0`), the Rust SDK (`sooty-plugin-sdk`), a starter template and the guide (`PLUGINS.md`, in Chinese). Plugins are sandboxed WebAssembly components built for `wasm32-wasip2`. MIT licensed.
+Everything needed to write plugins for [SOOTY](https://sooty.app), a local-first asset manager: the WIT interface (`sooty:plugin@0.11.0`), the Rust SDK (`sooty-plugin-sdk`), a starter template and the guide (`PLUGINS.md`, in Chinese). Plugins are sandboxed WebAssembly components built for `wasm32-wasip2`. MIT licensed.

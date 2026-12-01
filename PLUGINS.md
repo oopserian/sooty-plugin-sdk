@@ -49,10 +49,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.10.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.11.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.10.x` 对应清单里的 `api = "0.10"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.11.x` 对应清单里的 `api = "0.11"`。
 
 ### 2. 清单
 
@@ -61,7 +61,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.10.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.10"
+api = "0.11"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -122,7 +122,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.10"` |
+| `api` | 用的接口版本，比如 `"0.11"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -403,7 +403,7 @@ extensions = ["pdf"]
 | --- | --- | --- | --- |
 | `Preview::Pages` | 分页的文档 | `render_page` | 0.5 |
 | `Preview::LongPage` | 一张很长的图切成的一段段 | `render_segment` | 0.9 |
-| `Preview::Animation` | 动画 | `render_frame` | 0.6 |
+| `Preview::Animation` | 动画 | `render_frame`（换颜色再加 `render_frame_with`，0.11） | 0.6 |
 | `Preview::Sheets` | 表格 | `read_cells` | 0.6 |
 | `Preview::Model` | 3D 模型 | `read_meshes`、`read_texture` | 0.6 |
 | `Preview::Image` | 宿主不会解的图片，或者矢量图 | `render_image` | 0.6 |
@@ -475,6 +475,33 @@ fn render_frame(file: &File, _ext: &str, frame: u32, max_size: u32) -> Result<Im
 - `animation(宽, 高, 每帧毫秒)`：边长 1–16384，1 到 10 万帧。`.loops(n)` 一共播几遍（默认 0，一直循环），`.poster(i)` 缩略图用哪一帧（默认第 1 帧）。
 - 每帧毫秒照文件里的给，浏览器的那些习惯（不到 10 毫秒的按 100 毫秒算这类）插件自己照着做。
 - `render_frame` 给叠好的整张画面，不是这一帧自己那一小块。比 `max_size` 大就缩小到长边正好是它。宿主多半按顺序一帧帧地要，越快越好。
+
+#### 矢量动画、换颜色（接口 0.11）
+
+Lottie 这种用形状画的动画，再告诉宿主三件事：
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let a = open(file)?;
+    Ok(Preview::Animation(
+        animation(a.width, a.height, a.delays())
+            .scalable()            // 放多大都清楚
+            .independent()         // 哪一帧都能直接画
+            .colors(a.colors()),   // 能换的颜色，0xRRGGBB
+    ))
+}
+
+// 用户换过颜色时宿主调它；options.colors 里每一对是（old 原来的颜色，new 换成的颜色）
+fn render_frame_with(file: &File, _ext: &str, frame: u32, max_size: u32, options: FrameOptions) -> Result<Image, String> {
+    let (w, h, rgba) = open(file)?.recolor(&options.colors).compose(frame, max_size)?;
+    Ok(Image::rgba(w, h, rgba))
+}
+```
+
+- `.scalable()`：宽、高只是比例和 100% 时的大小。宿主按屏幕上显示的大小要图，`max_size` 可以比宽、高大，这时放大到长边正好是 `max_size`，不要先画小再放大。缩略图也按缩略图的大小画。
+- `.independent()`：画哪一帧都不用先画前面的帧（GIF 这种一帧叠一帧的不算）。宿主会跳着要、几帧同时要（交给几个实例）。
+- `.colors(…)`：画面里用到的颜色，按在画面里占得多少排（占得多的在前，宿主可能只列出前面几种），最多 64 种，宿主去掉重复的、只看低 24 位。列了颜色，用户才能换。
+- `render_frame_with`：只在用户换过颜色时调。同一种颜色在填充、描边、渐变里的都要换，透明度不变。`options` 以后可能加别的调整，没认得的照原样画。默认实现：没有要换的照 `render_frame` 画，有就报错。
 
 #### 表格（接口 0.6）
 
@@ -960,14 +987,14 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.10.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.11.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
 - JavaScript：`jco componentize`
 - Python：`componentize-py`
 
-组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`read-text`、`render-segment` 十七个函数（用不到的返回错误，`analyze` 返回 `skip`，`open-preview` 返回 `pass`），导入 `host` 接口。
+组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`read-text`、`render-segment`、`render-frame-with` 十八个函数（用不到的返回错误，`analyze` 返回 `skip`，`open-preview` 返回 `pass`），导入 `host` 接口。
 
 ### 用 C 写的库
 
@@ -983,8 +1010,8 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.10，也照常加载 0.1 到 0.9 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
-- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.11，也照常加载 0.1 到 0.10 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上。
 
 ## 打包发布

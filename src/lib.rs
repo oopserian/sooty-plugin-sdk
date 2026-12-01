@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.10）。
+//! SOOTY 插件 SDK（插件接口 0.11）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.10"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.11"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -42,8 +42,8 @@ pub mod bindings {
 }
 
 pub use bindings::sooty::plugin::types::{
-    Align, AlphaMode, Animation, AssetSuggestions, Cell, CellKind, CellRange, CellStyle, Chart, FontAxis, FontFace, FontFeature, FontInstance,
-    HttpRequest, HttpResponse, Image, ImageArea, ImageInfo, Instance, LogLevel, Material, Mesh, MeshInfo, Model, NewFile, Page, Preview, Region, ReplacedFile,
+    Align, AlphaMode, Animation, AssetSuggestions, Cell, CellKind, CellRange, CellStyle, Chart, ColorSwap, FontAxis, FontFace, FontFeature, FontInstance,
+    FrameOptions, HttpRequest, HttpResponse, Image, ImageArea, ImageInfo, Instance, LogLevel, Material, Mesh, MeshInfo, Model, NewFile, Page, Preview, Region, ReplacedFile,
     Series, Sheet, SimilarAsset, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
 };
@@ -121,6 +121,16 @@ pub trait Plugin {
     /// 解码器和叠好的画面可以留在 `thread_local!` 里，用 [`fingerprint`] 认出是不是同一个文件。最多 15 秒
     fn render_frame(_file: &File, _ext: &str, _frame: u32, _max_size: u32) -> Result<Image, String> {
         Err(tr("这个插件不预览动画", "This plugin doesn't preview animations").into())
+    }
+
+    /// 能力 `[preview]`（接口 0.11 起）：和 [`render_frame`](Plugin::render_frame) 一样，按 `options` 里用户做的调整画（现在只有
+    /// 换颜色：把 [`Animation::colors`] 里的 `old` 换成 `new`，渐变、描边里的同一种颜色一起换）。宿主只在用户调整过时调它。
+    /// 默认没调整时照 `render_frame` 画，有调整时报错（没列颜色的插件宿主也不会让用户换）。最多 15 秒
+    fn render_frame_with(file: &File, ext: &str, frame: u32, max_size: u32, options: FrameOptions) -> Result<Image, String> {
+        if options.colors.is_empty() {
+            return Self::render_frame(file, ext, frame, max_size);
+        }
+        Err(tr("这个插件不能换颜色", "This plugin can't change colors").into())
     }
 
     /// 能力 `[suggest]`（接口 0.6 起）：给交来的素材建议标签（每次最多 16 个）。只给建议，不改素材，用户挑中的才加上。
@@ -232,6 +242,15 @@ macro_rules! register_plugin {
                     max_size: u32,
                 ) -> ::core::result::Result<$crate::Image, ::std::string::String> {
                     <$t as $crate::Plugin>::render_frame(file, &ext, frame, max_size)
+                }
+                fn render_frame_with(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    frame: u32,
+                    max_size: u32,
+                    options: $crate::FrameOptions,
+                ) -> ::core::result::Result<$crate::Image, ::std::string::String> {
+                    <$t as $crate::Plugin>::render_frame_with(file, &ext, frame, max_size, options)
                 }
                 fn suggest_tags(
                     assets: ::std::vec::Vec<$crate::Asset>,
@@ -646,13 +665,14 @@ pub fn page(width: f32, height: f32) -> Page {
 }
 
 /// 一段动画（[`Preview::Animation`] 里用，接口 0.6 起）：画面的宽、高（像素），每帧显示多少毫秒。
-/// 默认一直循环、缩略图用第 0 帧，用 [`Animation::loops`]、[`Animation::poster`] 改
+/// 默认一直循环、缩略图用第 0 帧，用 [`Animation::loops`]、[`Animation::poster`] 改；矢量动画（接口 0.11 起）
+/// 再加上 [`Animation::scalable`]、[`Animation::independent`]、[`Animation::colors`]
 ///
 /// ```ignore
 /// Ok(Preview::Animation(animation(480, 270, vec![100; 24]).loops(3)))
 /// ```
 pub fn animation(width: u32, height: u32, frames: Vec<u32>) -> Animation {
-    Animation { width, height, frames, loops: 0, poster: 0 }
+    Animation { width, height, frames, loops: 0, poster: 0, scalable: false, independent: false, colors: Vec::new() }
 }
 
 impl Animation {
@@ -664,6 +684,22 @@ impl Animation {
     /// 缩略图用哪一帧
     pub fn poster(mut self, frame: u32) -> Self {
         self.poster = frame;
+        self
+    }
+    /// 矢量动画（接口 0.11 起），放多大都清楚：宿主按显示的大小要图，`render_frame` 的 `max_size` 可以比画面大
+    pub fn scalable(mut self) -> Self {
+        self.scalable = true;
+        self
+    }
+    /// 每一帧都能单独画、跳着要也一样快（接口 0.11 起）：宿主会几帧同时要、跳着要
+    pub fn independent(mut self) -> Self {
+        self.independent = true;
+        self
+    }
+    /// 画面里用到、能换掉的颜色（接口 0.11 起，0xRRGGBB），按在画面里占得多少排（占得多的在前），最多 64 种。宿主让用户换，再调
+    /// [`render_frame_with`](Plugin::render_frame_with)
+    pub fn colors(mut self, colors: Vec<u32>) -> Self {
+        self.colors = colors;
         self
     }
 }
