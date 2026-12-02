@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.14）。
+//! SOOTY 插件 SDK（插件接口 0.15）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.14"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.15"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -1677,6 +1677,12 @@ pub mod studio {
             self.disabled = disabled;
             self
         }
+    }
+
+    /// 一个常用的镜头（接口 0.15 起，放进 `ParamKind::Shots`）：`icon` 是 24×24 格子里的 SVG 路径（只要 d），
+    /// `values` 是点一下要换的参数，可以有参数里没有的 id：`shot("上半截", "M6 22V7a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v15", &[("view", "-0.3,0.1"), ("zoom", "2")])`
+    pub fn shot(name: impl Into<String>, icon: impl Into<String>, values: &[(&str, &str)]) -> Shot {
+        Shot { name: name.into(), icon: icon.into(), values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
     }
 
     /// 只有参数、没有时间轴、导出尺寸用宿主默认的

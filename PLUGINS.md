@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.14.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.15.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.14.x` 对应清单里的 `api = "0.14"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.15.x` 对应清单里的 `api = "0.15"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.14.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.14"
+api = "0.15"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.14"` |
+| `api` | 用的接口版本，比如 `"0.15"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -368,7 +368,7 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
 ```
 
 - `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换；
-  三维的 `Orbit`、`Focus`、`Zoom` 不占那一栏，用户直接在预览上调，见下面的「三维场景」）、
+  三维的 `Orbit`、`Focus`、`Zoom` 用户直接在预览上调、不进这一栏，`Shots` 几个常用镜头是一排简笔图标，见下面的「三维场景」）、
   时间轴（`timeline`，有的导出成视频）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种）。
   哪些选项能选（`disabled`）、推荐的颜色可以跟着素材变（比如从图里挑颜色，图用 `read_image` 读）。参数的值在 `compose` 里用 `arg` 读，
   `arg_f32`、`arg_bool`、`arg_color`、`arg_seed` 读起来方便；用户没动过的读到默认值。`when` 让一个参数只在别的参数是某个值时出现：同一个参数写几次是「是其中一个」（`.when("layout", "grid").when("layout", "rows")`），不同的参数都要满足。
@@ -394,6 +394,12 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     这三个参数照常用 `arg` 读，自己换算成相机：宿主只管写回用户调的值。`Orbit` 的两个角度各给范围：往右拖左右的变小、往下拖上下的变大（东西跟着手转），
     转到范围的头就停，往回拖马上跟着动。范围给你真正用得上的（比如不从背面、不从地面底下看），别靠自己夹住，不然拖过头再往回要先空拖一段。
     `Orbit` 的范围和 `Zoom` 是接口 0.14 起才有的：0.13 的 `Orbit` 只给默认值，宿主让左右转一整圈、上下到头顶脚底为止，没有滚轮推近。
+  - 常用镜头（`Shots`，接口 0.15 起）：右边那一栏排成一排简笔图标，悬浮提示是名字，点一下宿主把那个镜头写的几个参数一起换过去，之后照样能拖、能推近、能点着对焦。
+    用 `shot(名字, 图标, &[(参数 id, 值)])` 写，最多 8 个镜头，每个最多换 8 个参数。`Orbit`、`Zoom` 和参数里没有的数（逗号隔开的几个数，没换过的当成 0）
+    宿主 0.3 秒先快后慢变过去，别的马上换。参数 id 可以是参数里没有的（比如相机对着哪一点），右边那一栏不显示，`arg` 读到最后换上的值。
+    图标是 SVG 路径的 `d`，画在 24×24 的格子里，只认路径命令和数字；宿主照界面的字色描 1.5 宽的圆头线、不填色，所以画轮廓，别画实心的。
+    `Shots` 自己读到的是选中的第几个（从 0 数）：刚打开时是第一个，所以第一个镜头写成刚打开时的样子；用户在预览上拖过、推过就变成空的。挑几个差得开、一眼看得出不一样的：整个、推近拍一截、侧面、从上往下这类，
+    每个镜头把几个相机参数都写上（不然从别的镜头换过来时留着上一个的值）。
 - `studio_image(key, max_size)`：画面里用到的、插件自己画的图（纸纹、颗粒这类，`Layer::image`、`Fill::Pattern`），键自己起，宿主按键缓存；预览时要得小、导出时要得大，照 `max_size` 画。
 - `studio_mesh(key)`：三维场景里的网格（`node.mesh`），按键缓存。
 - 从 SOOTY 外面拖进来的文件也是一个 `Piece`：`asset.id` 只在这个窗口里有效，名字是文件名，标签、评分这些是空的，`read_image` 照样能读。
@@ -1092,7 +1098,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.14.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.15.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1115,7 +1121,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.14，也照常加载 0.1 到 0.13 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.15，也照常加载 0.1 到 0.14 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上。
 
