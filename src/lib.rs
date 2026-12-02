@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.18）。
+//! SOOTY 插件 SDK（插件接口 0.19）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.18"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.19"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -47,7 +47,7 @@ pub use bindings::sooty::plugin::types::{
     Series, Sheet, SimilarAsset, SizeEstimate, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
 };
-pub use bindings::sooty::plugin::web_types::{Download, MediaSource, Resolved, SplitStreams, WebMedia, WebPage, WebVariant};
+pub use bindings::sooty::plugin::web_types::{Download, MediaSource, PageGlobal, Resolved, SplitStreams, WebMedia, WebPage, WebVariant};
 /// 本机推理的模型句柄（[`load_model`] 拿）。叫 OnnxModel 是为了和 3D 模型的 [`Model`] 分开
 pub use bindings::sooty::plugin::host::Model as OnnxModel;
 pub use bindings::{Analysis, Asset, AssetPatch, CommandResult, File, Guest, PanelContent, Thumbnail};
@@ -195,7 +195,9 @@ pub trait Plugin {
     /// 能力 `[resolver]`（接口 0.12 起）：认出网页上的视频、图片，交回下载地址（用 [`web_media`]、[`download`] 建），
     /// 文件由宿主下载、导入。用户把清单 `[resolver]` 里写的网址交给 SOOTY 时调它；`page.html` 是用户在浏览器里看到的网页（从浏览器里存的才有），
     /// 有它时先从它里面找。要问网站就用 [`http_get`] 这些（域名要在清单 `[network]` 里）。不归你管的网页返回 [`Resolved::Pass`]。
-    /// 最多 60 秒
+    /// 内容是网页打开以后才用脚本要来的，在清单 `[resolver]` 的 `globals` 里写上要网页里的哪个变量（接口 0.19 起），
+    /// 从浏览器里存时用 [`WebPage::global`] 拿；没有浏览器里的网页就认不出来的（`page.html` 是空的），返回
+    /// [`Resolved::Browser`] 和一句为什么，SOOTY 会请用户在浏览器里用扩展存。最多 60 秒
     fn resolve(_page: WebPage) -> Result<Resolved, String> {
         Ok(Resolved::Pass)
     }
@@ -1063,6 +1065,14 @@ impl MediaSource {
     /// 画面、声音分开的两个文件，宿主下载完合成一个
     pub fn split(video: Download, audio: Download) -> MediaSource {
         MediaSource::Split(SplitStreams { video, audio })
+    }
+}
+
+impl WebPage {
+    /// 清单 `[resolver]` 的 `globals` 里写的一个网页变量此刻的值（JSON，接口 0.19 起）。`path` 照清单里写的；
+    /// 不是从浏览器里存的、网页上没有这个变量的是 `None`
+    pub fn global(&self, path: &str) -> Option<&str> {
+        self.globals.iter().find(|g| g.path == path).map(|g| g.json.as_str())
     }
 }
 

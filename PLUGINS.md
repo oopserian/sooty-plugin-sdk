@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.18.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.19.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.18.x` 对应清单里的 `api = "0.18"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.19.x` 对应清单里的 `api = "0.19"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.18.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.18"
+api = "0.19"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.18"` |
+| `api` | 用的接口版本，比如 `"0.19"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -824,7 +824,7 @@ impl Plugin for MyReader {
 - 一行一个 `TextLine`：`text`、`score`（0–1）、`x`、`y`、`w`、`h`（占图宽、高的比例，原点在左上角）。从上到下、从左到右排好。
 - 认不出字返回空列表，不是错误。最多 2000 行，一行最多 1000 个字。
 
-### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16）
+### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19）
 
 用户把网页的网址交给 SOOTY 时，对得上清单 `[resolver]` 的插件认出网页上的视频、图片，交回下载地址。下载、合成、导入都由宿主做，插件不碰文件。
 
@@ -883,6 +883,33 @@ for ep in other_episodes {
     list.push(web_media(&ep.title, "", MediaSource::Page(ep.url)).cover(download(&ep.cover)));
 }
 Ok(Resolved::Media(list))
+```
+
+- 接口 0.19 起，内容是网页打开以后才用脚本要来的（HTML 里只有一个空架子），在清单里写上要网页里的哪几个变量，用户从浏览器扩展存这一页时，宿主把它们此刻的值一起交来：
+
+```toml
+[resolver]
+urls = ["example.com/post/*"]
+globals = ["__STATE__.post.detail"]             # 网页上的 window.__STATE__.post.detail
+```
+
+```rust
+if let Some(json) = page.global("__STATE__.post.detail") {  // JSON 文字
+    return from_state(json);
+}
+```
+
+  - 一条写成「变量.键.键」，最多 8 段，一个清单最多 8 条。浏览器自己的东西（`document`、`window`、`localStorage`、`navigator` 这些）不给。
+  - 值是 JSON：函数这类写不成 JSON 的去掉，绕回自己的那一处写成 `null`。网页上没有的那一条不给，加起来最多 32 MB。
+  - 和 `page.html` 一样只有从浏览器里存的才有，粘贴网址、再认一次时是空的。
+- 接口 0.19 起，没有浏览器里的网页就认不出来的（要登录才看得到、内容靠脚本要来的），`page.html` 又是空的时，返回 `Resolved::Browser(为什么)`：
+  宿主告诉用户为什么，请他在浏览器里打开这一页、用扩展存，界面上给「在浏览器打开」「装扩展」。为什么写一句（照 `SOOTY_LOCALE` 翻好，最多 200 字），怎么办宿主会说。
+  已经是从浏览器里存的（`page.html` 不空）还认不出来时别用它，宿主当失败，返回错误说是哪里不对（比如要先登录）。
+
+```rust
+let Some(html) = page.html else {
+    return Ok(Resolved::Browser(tr("要登录后在网页里才看得到", "You need to sign in to see it on the web").into()));
+};
 ```
 
 ## 宿主给的功能
@@ -1181,7 +1208,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.18.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.19.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1204,9 +1231,9 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.18，也照常加载 0.1 到 0.17 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.19，也照常加载 0.1 到 0.18 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上。
 
 ## 打包发布
 
