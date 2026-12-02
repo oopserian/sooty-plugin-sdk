@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.19）。
+//! SOOTY 插件 SDK（插件接口 0.20）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.19"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.20"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -1481,6 +1481,23 @@ pub mod studio {
         super::arg(id).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
     }
 
+    /// 拖着转、挪镜头这类两个数的参数现在的值（「1.2,-0.3」）
+    pub fn arg_pair(id: &str) -> Option<(f32, f32)> {
+        let v = super::arg(id)?;
+        let (a, b) = v.split_once(',')?;
+        let (a, b) = (a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?);
+        (a.is_finite() && b.is_finite()).then_some((a, b))
+    }
+
+    /// 一张图的哪一块（[`area`]，接口 0.20 起）现在的框：左、上、右、下。不是四个数、右边不在左边右边、底下不在顶上下面的是 None
+    pub fn arg_area(id: &str) -> Option<(f32, f32, f32, f32)> {
+        let v: Vec<f32> = super::arg(id)?.split(',').map(|x| x.trim().parse::<f32>().ok().filter(|x| x.is_finite())).collect::<Option<_>>()?;
+        match v[..] {
+            [x0, y0, x1, y1] if x1 > x0 && y1 > y0 => Some((x0, y0, x1, y1)),
+            _ => None,
+        }
+    }
+
     /// 颜色参数现在的值（0xRRGGBBAA）。宿主给的是「#RRGGBBAA」，也认「#RRGGBB」
     pub fn arg_color(id: &str) -> Option<u32> {
         parse_color(&super::arg(id)?)
@@ -1755,6 +1772,13 @@ pub mod studio {
     /// `values` 是点一下要换的参数，可以有参数里没有的 id：`shot("上半截", "M6 22V7a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v15", &[("view", "-0.3,0.1"), ("zoom", "2")])`
     pub fn shot(name: impl Into<String>, icon: impl Into<String>, values: &[(&str, &str)]) -> Shot {
         Shot { name: name.into(), icon: icon.into(), values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+    }
+
+    /// 一张图的哪一块（接口 0.20 起）：交来的第 `slot` 张，框的宽高比 `aspect`（照像素算的宽 / 高），默认的框 `value`（左、上、右、下，
+    /// 按图的宽、高算 0–1，可以超出）。用户在右边那一栏的小图上拖框，`compose` 里用 [`arg_area`] 读：
+    /// `param("area", "截图", area(piece.slot, 0.46, (0.0, 0.0, 1.0, 1.0)))`
+    pub fn area(slot: u32, aspect: f32, value: (f32, f32, f32, f32)) -> ParamKind {
+        ParamKind::Area(AreaRange { slot, aspect, value })
     }
 
     /// 只有参数、没有时间轴、导出尺寸用宿主默认的

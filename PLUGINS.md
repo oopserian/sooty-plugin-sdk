@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.19.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.20.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.19.x` 对应清单里的 `api = "0.19"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.20.x` 对应清单里的 `api = "0.20"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.19.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.19"
+api = "0.20"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.19"` |
+| `api` | 用的接口版本，比如 `"0.20"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -403,7 +403,8 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
 ```
 
 - `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Tiles` 带简笔图标的格子（接口 0.18 起）、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换；
-  三维的 `Orbit`、`Focus`、`Zoom` 用户直接在预览上调（接口 0.18 起 `Orbit` 在这一栏还有一个机位球），`Shots` 几个常用镜头是一排简笔图标，见下面的「三维场景」）、
+  三维的 `Orbit`、`Focus`、`Zoom`、`Pan`（接口 0.20 起）用户直接在预览上调（接口 0.18 起 `Orbit` 在这一栏还有一个机位球），`Shots` 几个常用镜头是一排简笔图标，见下面的「三维场景」；
+  `Area`（接口 0.20 起）是一张交来的图的小图，用户在上面拖框选哪一块）、
   时间轴（`timeline`，有的导出成视频）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种；宿主在最后补一项「自定…」，用户自己填宽、高，和 `Size::Fixed` 一样）。
   哪些选项能选（`disabled`）、推荐的颜色可以跟着素材变（比如从图里挑颜色，图用 `read_image` 读）。参数的值在 `compose` 里用 `arg` 读，
   `arg_f32`、`arg_bool`、`arg_color`、`arg_seed` 读起来方便；用户没动过的读到默认值。`when` 让一个参数只在别的参数是某个值时出现：同一个参数写几次是「是其中一个」（`.when("layout", "grid").when("layout", "rows")`），不同的参数都要满足。
@@ -439,6 +440,17 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     相机算成 `target + (sin 左右·cos 上下, sin 上下, cos 左右·cos 上下) × 距离` 就对得上。宿主照这个在右边那一栏 `Orbit` 的位置画一个球：
     设备（宿主照你的舞台画一个简单的轮廓）在球心，相机是球面上一个点，拖它在球面上走同时改左右、上下（夹进范围）；有 `Focus` 的，看的方向上一道蓝线是对焦的地方，拖它改对焦距离；
     有 `Zoom` 的，在球上滚轮推近。0.13 到 0.17 的插件没说过角度是这个意思，不画。
+    左右的范围是一整圈（`max - min` 不小于 2π，接口 0.20 起写明）时，在预览上拖过头接着转（从 `max` 绕回 `min`），在球上拖过球边转到背面。
+  - 挪镜头（`Pan`，接口 0.20 起）：两个数，左右、上下，各给范围和默认值，单位是没推近时（`Zoom` 是 1）画面的高，往右、往下变大（画面里的东西跟着手走）。
+    用户在预览上用触控板两指推、按住右键（或者 Shift）拖改它，没推近时拖过画面的高是 1，推近了宿主照 `Zoom` 换算（推近 2 倍时是 0.5），所以推近拉远时看的地方不跑。
+    有它时推近拉远换成两指捏合、按住 Command（Ctrl）两指推和鼠标滚轮。
+    照它把相机和看的那一点一起顺着画面平移，离得一样远：看的那一点那么远的地方，没推近时画面的高是 `2 × 距离 × tan(没推近的视角 / 2)`，乘上这两个数就是要挪多少。
+    用 `arg_pair` 读；常用镜头里写上 `("pan", "0,0")`，点镜头时挪回正中。
+  - 一张图的哪一块（`Area`，接口 0.20 起）：截图放进屏幕时屏幕显示截图的哪一块这类。用 `area(slot, 框的宽高比, (左, 上, 右, 下))` 写，
+    四个数按那张图的宽、高算（0 是左边、顶上，1 是右边、底下），可以超出 0–1（超出的那块是空的，比如整张放进比例不一样的屏幕时四周）。
+    宿主在右边那一栏画那张图的小图，框里亮着、框外压暗：拖框挪、拉四个角照宽高比缩放，按在框外框挪过去。框最小是图的十分之一，最大到整张图正好放进框里。
+    `compose` 里用 `arg_area` 读，再照现在的宽高比收拾一下（换了设备、屏幕比例变了时，宿主交回的可能还是上一个比例的框）。
+    框的宽高比、默认的框变了（比如换设备时 `refresh` 给了新的），宿主把框换回新的默认值。
   - 常用镜头（`Shots`，接口 0.15 起）：右边那一栏排成一排简笔图标，悬浮提示是名字，点一下宿主把那个镜头写的几个参数一起换过去，之后照样能拖、能推近、能点着对焦。
     用 `shot(名字, 图标, &[(参数 id, 值)])` 写，最多 8 个镜头，每个最多换 8 个参数。`Orbit`、`Zoom` 和参数里没有的数（逗号隔开的几个数，没换过的当成 0）
     宿主 0.3 秒先快后慢变过去，别的马上换。参数 id 可以是参数里没有的（比如相机对着哪一点），右边那一栏不显示，`arg` 读到最后换上的值。
@@ -1208,7 +1220,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.19.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.20.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1231,7 +1243,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.19，也照常加载 0.1 到 0.18 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.20，也照常加载 0.1 到 0.19 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上。
 
