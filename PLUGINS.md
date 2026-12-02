@@ -489,6 +489,21 @@ extensions = ["pdf"]
 - 宿主会对同一个文件连着调用很多次。解析好的文件放在 `thread_local!` 里，用 SDK 的 `fingerprint(file)` 认出是不是同一个文件。这只是缓存，宿主可能换一个实例来调，拿不到就重新解析。
 - 页数、正文这些要能搜的信息不在预览里给，用后台分析写成字段。
 
+#### 打开了算哪种格式
+
+同一种扩展名可能装着不同的东西：`.json` 可能是 Lottie 动画，也可能只是配置。插件认得出来的，在 `[preview]` 里用 `formats` 说打开了算哪种：
+
+```toml
+[preview]
+extensions = ["json", "lottie"]
+formats = { json = "lottie" }
+```
+
+`open_preview` 打开了（没返回 `Preview::Pass`）的 `.json` 就算 `.lottie` 那一种：筛选的格式里和 `.lottie` 是一行，格子上写 LOTTIE，搜「格式:lottie」能搜到，类别也照 `.lottie` 算。交还的照旧是 JSON。
+
+- 左边是要认的扩展名，右边是算成哪种，两边都要写在 `extensions` 里、不能一样。
+- 只是清单里的键，和接口版本无关；旧版 SOOTY 不认识，照常加载、照扩展名算。
+
 #### 分页的文档
 
 ```rust
@@ -1146,7 +1161,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 - 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.16，也照常加载 0.1 到 0.15 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上。
 
 ## 打包发布
 
