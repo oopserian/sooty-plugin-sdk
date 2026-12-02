@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.16。
+/// SOOTY 插件接口 0.17。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.15 的插件照常能加载（旧接口在 v0.1/ 到 v0.15/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.16 的插件照常能加载（旧接口在 v0.1/ 到 v0.16/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -33,7 +33,9 @@
 /// 认网址多了封面和清晰度（web-media 的 cover、variants）。
 /// 0.15 多了工作台三维的几个常用镜头（param-kind 的 shots）。
 /// 0.16 多了认网址的「挑中了再认」（media-source 的 page）：同一页上列着的别的几集先只给名字、封面和网址，用户勾上了宿主再认。
-package sooty:plugin@0.16.0;
+/// 0.17 多了估大小（estimate-command，清单 [[commands]] 的 estimate = true）：用户在窗口里填参数的时候，
+/// 宿主问插件跑完以后每个素材大概多大，显示出来，换一个参数就重问一遍。
+package sooty:plugin@0.17.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -149,6 +151,16 @@ interface types {
         new-files: list<new-file>,
         /// 换掉的原文件（接口 0.10 起，清单里写了 replace = true 的命令才收）
         replaced: list<replaced-file>,
+    }
+
+    /// 估一个素材跑完命令以后多大（接口 0.17 起，见 estimate-command）
+    record size-estimate {
+        /// 哪个素材，得是这次交给插件的
+        id: string,
+        /// 跑完以后的文件大概多少字节（换掉的原文件、生成的新文件、导出的文件）。不会动它的写原来的大小
+        size: u64,
+        /// 跑了也不会动它（不换、不生成新文件），比如已经压不小了
+        unchanged: bool,
     }
 
     enum log-level { debug, info, warn, error }
@@ -1246,7 +1258,7 @@ interface host {
 
     /// 命令参数（接口 0.8 起）：这次运行命令前用户在表单里填的值（清单里这个命令的 [[commands.params]] 声明的）。
     /// choice 给选项的 id，number 给数（文字写的，比如「2048」「0.5」，宿主查过在 min、max 之间），text 给去掉前后空格的文字；
-    /// 空着没填、没声明、不是在 run-command 里调用时返回 none。
+    /// 空着没填、没声明、不是在 run-command 里调用时返回 none；estimate-command（接口 0.17 起）里读的是窗口里现在填的值。
     /// 工作台（接口 0.13 起）的 studio-setup、compose 里读的是右边那一栏参数现在的值，见 studio 的 param
     arg: func(id: string) -> option<string>;
 
@@ -1302,7 +1314,7 @@ interface host {
 
 world plugin {
     import host;
-    use types.{asset, asset-patch, image, thumbnail, command-result, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line, frame-options};
+    use types.{asset, asset-patch, image, thumbnail, command-result, size-estimate, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line, frame-options};
     use host.{file};
     use web-types.{web-page, resolved};
     use studio.{piece, frame, setup, scene};
@@ -1321,6 +1333,12 @@ world plugin {
     /// 不导入素材库，不用 patches；message 只在一个文件也没给时当成原因告诉用户。
     /// 写了 replace = true 的（接口 0.10 起）还能用 replaced 换掉交给它的素材的原文件
     export run-command: func(command: string, assets: list<asset>) -> result<command-result, string>;
+
+    /// 能力 commands（接口 0.17 起）：估一估这个命令跑完以后每个素材大概多大。清单里命令写了 estimate = true 才调：
+    /// 用户在运行前的窗口里填参数时，宿主拿窗口里现在的参数（照样用 arg 读）问一遍，换了参数再问，把大小显示出来（写成「约」）。
+    /// 结果里每个素材最多一条，没给的当成估不出来。要比 run-command 快得多，估不准没关系：比如只处理一部分像素、按面积放大。
+    /// 分批和 run-command 一样（每次最多交 batch 个）；用户改了参数，没问完的宿主不再问，已经在跑的结果扔掉
+    export estimate-command: func(command: string, assets: list<asset>) -> result<list<size-estimate>, string>;
 
     /// 能力 analyzer：后台一个个分析清单 [analyzer] 声明的格式的素材。SOOTY 空闲时（缩略图生成完）从新到旧处理，
     /// 关掉软件下次接着做。可以打开这个素材的文件和缩略图；每个素材最多 2 分钟（要联网的插件 5 分钟），

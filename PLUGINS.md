@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.16.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.17.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.16.x` 对应清单里的 `api = "0.16"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.17.x` 对应清单里的 `api = "0.17"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.16.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.16"
+api = "0.17"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.16"` |
+| `api` | 用的接口版本，比如 `"0.17"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -286,6 +286,8 @@ type = "toggle"                  # 一个勾，交给插件的是 "true" 或 "fa
 hint = "位置、相机型号"          # 淡一点的一句说明：勾的跟在名字后面，别的写在控件下面；哪种参数都能写
 ```
 
+- 数字的 `unit` 写 `KB` 的当文件大小：常用的几档显示成「500 KB」「1 MB」（`presets = [500, 1024]`），交给插件的还是 KB 的数。这个单位别在 `[i18n]` 里翻译。
+
 #### 批量窗口（接口 0.10）
 
 ```toml
@@ -297,8 +299,8 @@ action = "压缩"                  # 按钮上的动作，宿主配上个数写�
 batch = 1
 ```
 
-写了 `review = true` 的命令不弹表单，在一个大一点的窗口里跑：上面一格格排着交给它的素材（点一张看大图），下面是参数；
-跑的时候每做完一批，那几格写上结果（小了多少、原样、没成），能停下、能关掉窗口在后台接着做；做完了点一张拖中间的线比前后，能整批撤销。
+写了 `review = true` 的命令不弹表单，在一个大一点的窗口里跑：上面一行一张列着交给它的素材（小图、名字、多大，点一张看大图），下面是参数；
+跑的时候每做完一批，那几行写上结果（从多大到多大、原样、没成），能停下、能关掉窗口在后台接着做；做完了点一张拖中间的线比前后，能整批撤销。
 
 - 适合一次处理很多张、做完想看看效果的命令（压缩、换格式）。写上 `batch`，一张张的结果才出得快。
 - 一张的结果宿主自己看出来：返回了 `replaced` 或者从它生成了 `new_files` 的算做好了，都没有的算原样，
@@ -307,6 +309,39 @@ batch = 1
   或者替换原图。第一次是另存一份，之后记住用户上次选的。插件不用管选了哪种，照样返回 `replaced`。
   按钮上写着个数，所以超过 20 个也不再另问。
 - 不能和 `export`、`tray` 一起写。
+
+#### 估大小（接口 0.17）
+
+```toml
+[[commands]]
+id = "compress"
+title = "压缩图片"
+review = true
+estimate = true
+batch = 1
+```
+
+```rust
+fn estimate_command(_command: &str, assets: Vec<Asset>) -> Result<Vec<SizeEstimate>, String> {
+    let quality = arg("quality");
+    let mut out = vec![];
+    for a in &assets {
+        match guess(a, quality.as_deref())? {
+            Some(size) => out.push(SizeEstimate::new(&a.id, size)),
+            None => out.push(SizeEstimate::unchanged(&a.id, a.size)),   // 压不小，会原样留着
+        }
+    }
+    Ok(out)
+}
+```
+
+写了 `estimate = true` 的命令，批量窗口里填参数的时候，宿主拿窗口里现在的参数（照样用 `arg` 读）问插件「跑完以后每张大概多大」，
+标题旁边写一共从多大到约多大，每一行、点开的那张也写这一张的；用户换了参数宿主再问一遍。
+
+- 要快：用户每换一次参数就要把交来的都估一遍，一张最好只花真跑的十分之一（比如只处理一部分像素、按面积放大）。不用很准，宿主写的是「约」。
+- 大小是跑完以后的文件（换上的原文件、生成的新文件）。不会动它的给 `SizeEstimate::unchanged`（大小写原来的），宿主照「原样」算；估不出来的不给。
+- 分批照 `batch`，几批同时问。用户改了参数，没问的不再问，在跑的那批结果扔掉。运行时间的上限和命令一样。
+- 要和 `review = true` 一起写（估的大小显示在批量窗口里）。
 
 #### 换原文件（接口 0.10）
 
@@ -1136,7 +1171,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.16.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.17.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1159,9 +1194,9 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.16，也照常加载 0.1 到 0.15 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.17，也照常加载 0.1 到 0.16 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上。
 
 ## 打包发布
 

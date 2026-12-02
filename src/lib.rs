@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.16）。
+//! SOOTY 插件 SDK（插件接口 0.17）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.16"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.17"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -44,7 +44,7 @@ pub mod bindings {
 pub use bindings::sooty::plugin::types::{
     Align, AlphaMode, Animation, AssetSuggestions, Cell, CellKind, CellRange, CellStyle, Chart, ColorSwap, FontAxis, FontFace, FontFeature, FontInstance,
     FrameOptions, HttpRequest, HttpResponse, Image, ImageArea, ImageInfo, Instance, LogLevel, Material, Mesh, MeshInfo, Model, NewFile, Page, Preview, Region, ReplacedFile,
-    Series, Sheet, SimilarAsset, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
+    Series, Sheet, SimilarAsset, SizeEstimate, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
 };
 pub use bindings::sooty::plugin::web_types::{Download, MediaSource, Resolved, SplitStreams, WebMedia, WebPage, WebVariant};
@@ -74,6 +74,14 @@ pub trait Plugin {
     /// 导出命令（清单里 `export = true`，接口 0.8 起）生成的文件（[`new_file`]）存到用户选的文件夹，不导入素材库，补丁不用；
     /// 一个文件也没给时 `message` 当成原因告诉用户
     fn run_command(command: &str, _assets: Vec<Asset>) -> Result<CommandResult, String> {
+        Err(unknown_command(command))
+    }
+
+    /// 能力 `[[commands]]`（接口 0.17 起，清单里命令写了 `estimate = true`）：估一估跑完以后每个素材大概多大（[`SizeEstimate`]）。
+    /// 用户在运行前的窗口里填参数时宿主来问，参数照样用 [`arg`] 读（读到的是窗口里现在的值），换了参数再问一遍，
+    /// 显示成「约 … 」。要比 [`Plugin::run_command`] 快得多，不用很准：比如只处理一部分像素、按面积放大。
+    /// 分批和 `run_command` 一样；没给的素材当成估不出来
+    fn estimate_command(command: &str, _assets: Vec<Asset>) -> Result<Vec<SizeEstimate>, String> {
         Err(unknown_command(command))
     }
 
@@ -244,6 +252,12 @@ macro_rules! register_plugin {
                     assets: ::std::vec::Vec<$crate::Asset>,
                 ) -> ::core::result::Result<$crate::CommandResult, ::std::string::String> {
                     <$t as $crate::Plugin>::run_command(&command, assets)
+                }
+                fn estimate_command(
+                    command: ::std::string::String,
+                    assets: ::std::vec::Vec<$crate::Asset>,
+                ) -> ::core::result::Result<::std::vec::Vec<$crate::SizeEstimate>, ::std::string::String> {
+                    <$t as $crate::Plugin>::estimate_command(&command, assets)
                 }
                 fn analyze(asset: $crate::Asset) -> $crate::Analysis {
                     <$t as $crate::Plugin>::analyze(asset)
@@ -469,7 +483,7 @@ pub fn setting(id: &str) -> Option<String> {
 
 /// 用户运行命令前在表单里填的参数（接口 0.8 起，清单 `[[commands.params]]` 里声明的）：选项是选中的那个的 id，
 /// 数字、文字去掉了前后空格。空着没填的是 None。宿主交之前查过：选项一定是清单里的一个，数字在 `min`、`max` 之间。
-/// 在 [`Plugin::run_command`] 里有值；工作台（接口 0.13 起）的 [`Plugin::studio_setup`]、[`Plugin::compose`] 里读的是
+/// 在 [`Plugin::run_command`] 里有值，[`Plugin::estimate_command`]（接口 0.17 起）里是窗口里现在填的值；工作台（接口 0.13 起）的 [`Plugin::studio_setup`]、[`Plugin::compose`] 里读的是
 /// 右边那一栏参数现在的值（用户没动过的是默认值），数字、开关、颜色用 [`studio::arg_f32`] 这几个读方便
 pub fn arg(id: &str) -> Option<String> {
     bindings::sooty::plugin::host::arg(id)
@@ -954,6 +968,18 @@ impl NewFile {
 /// 格式要和原文件一样；宿主留着换下来的文件，这次修改能撤销
 pub fn replace_file(id: &str, data: Vec<u8>) -> ReplacedFile {
     ReplacedFile { id: id.to_string(), data }
+}
+
+impl SizeEstimate {
+    /// 跑完以后大概 `size` 字节
+    pub fn new(id: impl Into<String>, size: u64) -> SizeEstimate {
+        SizeEstimate { id: id.into(), size, unchanged: false }
+    }
+
+    /// 跑了也不会动它（比如已经压不小了），`size` 写原来的大小
+    pub fn unchanged(id: impl Into<String>, size: u64) -> SizeEstimate {
+        SizeEstimate { id: id.into(), size, unchanged: true }
+    }
 }
 
 impl CommandResult {
