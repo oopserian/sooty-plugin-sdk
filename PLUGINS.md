@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.15.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.16.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.15.x` 对应清单里的 `api = "0.15"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.16.x` 对应清单里的 `api = "0.16"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.15.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.15"
+api = "0.16"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.15"` |
+| `api` | 用的接口版本，比如 `"0.16"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -764,7 +764,7 @@ impl Plugin for MyReader {
 - 一行一个 `TextLine`：`text`、`score`（0–1）、`x`、`y`、`w`、`h`（占图宽、高的比例，原点在左上角）。从上到下、从左到右排好。
 - 认不出字返回空列表，不是错误。最多 2000 行，一行最多 1000 个字。
 
-### 认网址（接口 0.12）
+### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16）
 
 用户把网页的网址交给 SOOTY 时，对得上清单 `[resolver]` 的插件认出网页上的视频、图片，交回下载地址。下载、合成、导入都由宿主做，插件不碰文件。
 
@@ -801,6 +801,29 @@ impl Plugin for MyResolver {
 - 画面、声音分开放的写 `MediaSource::split(画面, 声音)`，格式写 `mp4`，宿主两个都下载完、不重新编码合成一个。
 - 素材的来源网址默认是交来的网址，短链接这类用 `.url(…)` 写成网页本来的网址。标签、备注、字段照「生成新文件」那样写。
 - 地址多半会过期，宿主拿到就下。下到一半断了宿主接着下，插件不用管。
+- 接口 0.14 起能给小图和几种清晰度，存之前给用户看一眼、挑一挑：
+  - `.cover(download(地址))` 是视频的封面、图片的缩略图。不用原图，长边 1000 像素以内就够；图片不给的，宿主用图片本身。
+  - `.variant(名字, 格式, 文件)` 从好到差一个个加，名字给用户看，越短越好（「1080P」「4K」）。第一种要和 `web_media` 里给的一样，用户没挑时存它；只有一种的不用加，最多 12 种。
+
+```rust
+web_media(&title, "mp4", MediaSource::split(v1080.clone(), audio.clone()))
+    .cover(download(&cover_url))
+    .variant("1080P", "mp4", MediaSource::split(v1080, audio.clone()))
+    .variant("720P", "mp4", MediaSource::split(v720, audio))
+```
+
+- 接口 0.16 起，同一页上列着、要再认一次才知道下载地址的（分集、合集里别的几集），可以先只给网址：`web_media(名字, "", MediaSource::Page(网址))`，格式写空的，能加 `.cover(…)`。
+  宿主把它们和别的素材列在一起、默认不勾；用户勾上了，宿主拿这个网址再交给你的 `resolve` 认一次（`page.html` 是 `None`），存认出来的素材。
+  网址要对得上清单 `[resolver]`，不对的整个结果不收；名字、来源网址、小图以外的（标签、字段、清晰度）不用写，存的是再认出来的那份。
+  一页上的几十集都要一个个去问下载地址的，用它省掉用户没勾的那些；再认的时候别再交回 `Page`。
+
+```rust
+let mut list = vec![this_episode];                         // 打开的这一集照常给下载地址
+for ep in other_episodes {
+    list.push(web_media(&ep.title, "", MediaSource::Page(ep.url)).cover(download(&ep.cover)));
+}
+Ok(Resolved::Media(list))
+```
 
 ## 宿主给的功能
 
@@ -1098,7 +1121,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.15.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.16.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1121,7 +1144,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.15，也照常加载 0.1 到 0.14 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.16，也照常加载 0.1 到 0.15 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上。
 

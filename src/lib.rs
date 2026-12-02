@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.15）。
+//! SOOTY 插件 SDK（插件接口 0.16）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.15"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.16"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -47,7 +47,7 @@ pub use bindings::sooty::plugin::types::{
     Series, Sheet, SimilarAsset, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
 };
-pub use bindings::sooty::plugin::web_types::{Download, MediaSource, Resolved, SplitStreams, WebMedia, WebPage};
+pub use bindings::sooty::plugin::web_types::{Download, MediaSource, Resolved, SplitStreams, WebMedia, WebPage, WebVariant};
 /// 本机推理的模型句柄（[`load_model`] 拿）。叫 OnnxModel 是为了和 3D 模型的 [`Model`] 分开
 pub use bindings::sooty::plugin::host::Model as OnnxModel;
 pub use bindings::{Analysis, Asset, AssetPatch, CommandResult, File, Guest, PanelContent, Thumbnail};
@@ -974,7 +974,8 @@ impl CommandResult {
 }
 
 /// 网页上的一个素材（接口 0.12 起）：`web_media("标题", "mp4", MediaSource::File(download(url)))`。
-/// `name` 不带扩展名，`ext` 是存成的格式（小写、不带点）。画面、声音分开的用 [`MediaSource::Split`]，`ext` 写 mp4
+/// `name` 不带扩展名，`ext` 是存成的格式（小写、不带点）。画面、声音分开的用 [`MediaSource::Split`]，`ext` 写 mp4；
+/// 页上列着、勾上了再认的别的几集用 [`MediaSource::Page`]（接口 0.16 起），`ext` 写空的
 pub fn web_media(name: impl Into<String>, ext: impl Into<String>, source: MediaSource) -> WebMedia {
     WebMedia { name: name.into(), ext: ext.into(), source, url: String::new(), tags: vec![], annotation: String::new(), extra: vec![], cover: None, variants: vec![] }
 }
@@ -999,6 +1000,17 @@ impl WebMedia {
     }
     pub fn field(mut self, id: impl Into<String>, v: impl ToString) -> Self {
         self.extra.push((id.into(), v.to_string()));
+        self
+    }
+    /// 小图（接口 0.14 起）：视频的封面、图片的缩略图，存之前给用户看一眼。不用原图，长边 1000 像素以内就够；图片不给的宿主用它自己
+    pub fn cover(mut self, d: Download) -> Self {
+        self.cover = Some(d);
+        self
+    }
+    /// 再加一种能挑的清晰度（接口 0.14 起），从好到差一个个加。`label` 给用户看，越短越好（「1080P」「4K」），
+    /// `ext`、`source` 和 [`web_media`] 里的写法一样。第一种要和 [`web_media`] 给的那个一样（默认存它），只有一种的不用加
+    pub fn variant(mut self, label: impl Into<String>, ext: impl Into<String>, source: MediaSource) -> Self {
+        self.variants.push(WebVariant { label: label.into(), ext: ext.into(), source });
         self
     }
 }
