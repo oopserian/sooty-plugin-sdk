@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.17）。
+//! SOOTY 插件 SDK（插件接口 0.18）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.17"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.18"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -1694,7 +1694,7 @@ pub mod studio {
 
     /// 右边那一栏的一个参数
     pub fn param(id: impl Into<String>, name: impl Into<String>, kind: ParamKind) -> Param {
-        Param { id: id.into(), name: name.into(), kind, when: vec![] }
+        Param { id: id.into(), name: name.into(), kind, when: vec![], refresh: false }
     }
 
     impl Param {
@@ -1703,6 +1703,30 @@ pub mod studio {
             self.when.push((id.into(), value.into()));
             self
         }
+        /// 换了它宿主再调一次 `studio_setup`（接口 0.18 起）：换设备这类一换就要换掉别的参数（镜头、范围、导出尺寸）的选项用。
+        /// `studio_setup` 里用 `arg` 读得到现在的值；定义没变的参数宿主留着用户调过的值
+        pub fn refresh(mut self) -> Self {
+            self.refresh = true;
+            self
+        }
+    }
+
+    /// 选项格子的一格（接口 0.18 起，放进 [`tiles`]）：`icon` 和 [`shot`] 的一样，是 24×24 格子里的 SVG 路径（只要 d）
+    pub fn tile(value: impl Into<String>, name: impl Into<String>, icon: impl Into<String>) -> Tile {
+        Tile { value: value.into(), name: name.into(), icon: icon.into(), disabled: false }
+    }
+
+    impl Tile {
+        pub fn disabled(mut self, disabled: bool) -> Self {
+            self.disabled = disabled;
+            self
+        }
+    }
+
+    /// 带简笔图标的选项格子（接口 0.18 起），`value` 是默认选哪格（空的是第一个能选的）：
+    /// `param("device", "设备", tiles(vec![tile("phone", "手机", "M8 3h8v18H8z"), tile("laptop", "笔记本", "M5 6h14v10H5zM3 19h18")], "phone")).refresh()`
+    pub fn tiles(items: Vec<Tile>, value: impl Into<String>) -> ParamKind {
+        ParamKind::Tiles(TileSet { items, value: value.into() })
     }
 
     /// 一个选项

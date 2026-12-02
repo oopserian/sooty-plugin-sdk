@@ -1,8 +1,8 @@
 # SOOTY 插件 SDK，按 MIT 开放。
-# 版本号的前两位就是插件接口的版本：0.17.x 对应 sooty:plugin@0.17.0，只修 SDK 自己的问题升第三位
+# 版本号的前两位就是插件接口的版本：0.18.x 对应 sooty:plugin@0.18.0，只修 SDK 自己的问题升第三位
 [package]
 name = "sooty-plugin-sdk"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 license = "MIT"
 description = "Write plugins for SOOTY, the local-first asset manager, as WebAssembly components"
