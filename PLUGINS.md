@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.20.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.21.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.20.x` 对应清单里的 `api = "0.20"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.21.x` 对应清单里的 `api = "0.21"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.20.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.20"
+api = "0.21"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.20"` |
+| `api` | 用的接口版本，比如 `"0.21"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -402,14 +402,19 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
 }
 ```
 
-- `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Tiles` 带简笔图标的格子（接口 0.18 起）、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换；
+- `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Tiles` 带简笔图标的格子（接口 0.18 起）、`Swatches` 带小样的方块（接口 0.21 起）、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换；
   三维的 `Orbit`、`Focus`、`Zoom`、`Pan`（接口 0.20 起）用户直接在预览上调（接口 0.18 起 `Orbit` 在这一栏还有一个机位球），`Shots` 几个常用镜头是一排简笔图标，见下面的「三维场景」；
   `Area`（接口 0.20 起）是一张交来的图的小图，用户在上面拖框选哪一块）、
-  时间轴（`timeline`，有的导出成视频）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种；宿主在最后补一项「自定…」，用户自己填宽、高，和 `Size::Fixed` 一样）。
+  时间轴（`timeline`，会动的画面，见下面）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种；宿主在最后补一项「自定…」，用户自己填宽、高，和 `Size::Fixed` 一样）。
   哪些选项能选（`disabled`）、推荐的颜色可以跟着素材变（比如从图里挑颜色，图用 `read_image` 读）。参数的值在 `compose` 里用 `arg` 读，
   `arg_f32`、`arg_bool`、`arg_color`、`arg_seed` 读起来方便；用户没动过的读到默认值。`when` 让一个参数只在别的参数是某个值时出现：同一个参数写几次是「是其中一个」（`.when("layout", "grid").when("layout", "rows")`），不同的参数都要满足。
   - 选项格子（`Tiles`，接口 0.18 起）：一行三格，图标在上、名字在下，给设备、机型这类一眼要看出是什么的选项用（别的选项还是 `Segment`）。
     用 `tiles(vec![tile(值, 名字, 图标), ..], 默认值)` 写，最多 12 格；图标和常用镜头的一样，是 24×24 格子里的 SVG 路径。
+  - 小样方块（`Swatches`，接口 0.21 起）：一行五个小方块，每个是你画的一张小样，名字在悬浮提示里，给背景、材质这类一眼要看到样子的选项用。
+    用 `swatches(vec![swatch(值, 名字, 小样), ..], 默认值, 能不能放自己的图)` 写，最多 24 个。小样是一张二维画面（`Canvas`，画成正方形的最好），
+    宿主画一次就留着，不跟着别的参数变；最多 200 层，只能用你自己画的图（`Layer::image`、`Fill::Pattern`）和现成的底纹（`Layer::shader`），不能用交来的素材。
+    能放自己的图的，最后一格是「+」：用户选一张图（或者把图拖到这一格上），这个参数读到 `OWN`（`"own"`，所以别拿它当值），
+    画的时候用 `Layer::own(参数 id, 宽, 高)` 把那张图铺满框（和 `Layer::piece` 一样照 cover 裁）。
   - 一换就要换掉别的参数的（换设备以后镜头、角度范围、导出尺寸都不一样），在那个参数上写 `.refresh()`（接口 0.18 起）：用户换了它，宿主再调一次 `studio_setup`，
     这时 `arg` 读得到现在每个参数的值，照着给新的一套。宿主照新给的排右边那一栏：id 和定义（种类、选项、范围、默认值）都没变的参数留着用户调过的值，
     变了的、新加的回到新的默认值，常用镜头选中着哪个就把那个镜头的参数再换一次，导出尺寸照 `preset` 的 id 留着。别的参数不用写，换了只重画。
@@ -423,6 +428,20 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
   - 能改的字写 `TextBlock::editable(key, slot)`：`slot` 是 None 的改完用 `arg(key)` 读，有 slot 的用那张的 `piece.text(key)` 读。
   - 字由宿主排，`measure_text` 能先量出多宽多高。`family` 写字体名，几个用逗号隔开，最后写 `serif`、`sans-serif`、`monospace`。和 CSS 一样一个字一个字挑：前面的电脑上没有、或者有但没有这个字，就用后面的，所以英文字体后面接一个中文字体（`"Didot, Songti SC, serif"`），中文就不会掉到系统默认的字上；都没有的从系统字体补。用的是用户电脑上的字体。
   - 投影（`Layer::shadow`）的偏移、模糊用画布的单位，不跟着那层转，转过的东西影子也朝一个方向。
+  - 糊开（`Layer::blur(半径)`，接口 0.21 起）：整层（组连着它的子层）糊开，半径用画布的单位，和 CSS 的 `blur()` 一样（是高斯模糊标准差的两倍）。
+  - 现成的底纹（`Layer::shader`，接口 0.21 起）：宿主现画的几种动态背景，照开源的 [Paper Shaders](https://shaders.paper.design)（Apache-2.0）改写，
+    算式、参数和它一样，插件不用带图，放多大都清楚。用 `shader(种类).colors(&[..]).param(名字, 值).time(秒)` 写，`Layer::shader(底纹, 宽, 高)` 铺满那个框。
+    框当成 240 个像素高（宽照比例）的画布：网格渐变、颗粒渐变照 cover 铺满，流纹、神经纹 100 个像素一格，所以预览和放大导出看到的是同一张，
+    框的比例变了画面跟着变（不是拉伸）。每种都认 `scale`（放大几倍，默认 1）、`rotation`（度）、`offset-x`、`offset-y`（按框算，往右、往上）；
+    没给的参数用下面的默认值，认不得的不管，认不得的种类画成第一个颜色。会动的照 `time` 画：要动起来拿 `frame.time_ms` 换算，乘上想要的快慢。
+    它们不是一圈一圈的，时间轴首尾要接得上自己想办法（比如最后一秒叠一层一圈前的样子慢慢淡进来）。颜色最多 10 个，参数最多 32 个。
+    - `mesh-gradient` 网格渐变：几团颜色流动，颜色 1 到 10 个；`distortion` 0.8、`swirl` 0.1、`grain-mixer` 0、`grain-overlay` 0。
+    - `static-mesh-gradient` 静态网格渐变：不看 `time`，颜色 1 到 10 个；`positions` 2、`wave-x` 1、`wave-x-shift` 0.6、`wave-y` 1、`wave-y-shift` 0.21、`mixing` 0.93、`grain-mixer` 0、`grain-overlay` 0。
+      两个 `shift` 一圈是 1，要动起来让它们来回荡。
+    - `warp` 流纹：颜色 1 到 10 个；`distortion` 0.25、`swirl` 0.8、`swirl-iterations` 10、`proportion` 0.45、`shape-scale` 0.1、`shape` 0（0 格子、1 条纹、2 边缘）、`softness` 1。
+    - `grain-gradient` 颗粒渐变：第一个颜色是底色，后面 1 到 7 个是渐变；`intensity` 0.5、`noise` 0.25、`softness` 0.5、
+      `shape` 4（1 波浪、2 圆点、3 曲线拼块、4 四角、5 涟漪、6 色团、7 球）。
+    - `neuro-noise` 神经纹：三个颜色，前景、中间、底色；`brightness` 0.05、`contrast` 0.3。
   - 颜色一律是 `0xRRGGBBAA`。最多 5000 层。
 - 三维场景（`Scene::Stage`）：长度的单位自己定，前后一致就行，y 朝上；宿主照 `frame` 的宽高画，比例跟着导出尺寸变，相机要按 `frame` 的宽高比取景。
   - 网格用键（`node.mesh`）交给宿主，宿主没有这个键时调 `studio_mesh` 要；网格的形状跟着参数变的，把参数写进键里。最多 256 个节点，`transform` 是按列存的 4×4 矩阵。
@@ -430,6 +449,9 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     `rect` 可以超出 0–1，超出的地方是黑的（屏幕没亮）：截图和屏幕的比例不一样、要整张放进去时用（接口 0.18 起写明）。
     画素材的节点写上 `slot`，预览上点它才知道是哪张。透明的节点（`blend`）点穿过去。
   - 背景和二维画面的 `Fill` 一样，坐标按画面算（左上 0、右下 1）；`Fill::None` 是透明底，不能用 `Pattern`。`exposure` 每加 1 亮一倍。
+  - 背景画面（`stage.scenery`，接口 0.21 起）：三维的东西后面铺一张二维画面（`Canvas`，宿主照 cover 铺满整个画面，不能用交来的素材，可以用 `Layer::own` 放用户自己的图），
+    盖在 `backdrop` 上面；`blur` 是把它整个糊开多少（占画面高的比例，0–1），比如照景深把背景糊开。画面的透明处、景深糊开的边在线性光里叠，不发灰。
+    三维的部分没变、只有背景画面变（会动的背景）时，宿主只重画背景再叠一次，所以会动的背景放这里比放进三维场景里快得多。
     环境光是拍产品的摄影棚，`env_yaw` 绕竖轴转它：0 时主光在左前上方，前方偏右、略高的 (0.42, 0.38, 1) 方向有一道斜的长条光，屏幕上反出的就是它。
   - 景深 `lens`：`focus` 是顺着相机看的方向量的距离，`blur` 是无穷远处糊成的圆的直径占画面高的比例。地面 `floor` 不画地面本身，只画落在上面的软影子。
   - 在预览上直接调：`Orbit` 拖着转（读到「左右,上下」两个弧度）、`Focus` 点一下对焦（读到点中的地方的距离）、`Zoom` 滚轮推近拉远（读到倍数，1 是你排好的远近）。
@@ -457,7 +479,10 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     图标是 SVG 路径的 `d`，画在 24×24 的格子里，只认路径命令和数字；宿主照界面的字色描 1.5 宽的圆头线、不填色，所以画轮廓，别画实心的。
     `Shots` 自己读到的是选中的第几个（从 0 数）：刚打开时是第一个，所以第一个镜头写成刚打开时的样子；用户在预览上拖过、推过就变成空的。挑几个差得开、一眼看得出不一样的：整个、推近拍一截、侧面、从上往下这类，
     每个镜头把几个相机参数都写上（不然从别的镜头换过来时留着上一个的值）。
-- `studio_image(key, max_size)`：画面里用到的、插件自己画的图（纸纹、颗粒这类，`Layer::image`、`Fill::Pattern`），键自己起，宿主按键缓存；预览时要得小、导出时要得大，照 `max_size` 画。
+- 会动的画面：`studio_setup` 给了时间轴（`timeline(时长毫秒, 一秒几帧)`）的，宿主在预览上一圈圈放（底下有放、停的按钮，停着时画停下的那一刻），
+  导出多一种 MP4，存成图时存预览上的那一刻。每一帧调一次 `compose`，`frame.time_ms` 是第几毫秒（0 到时长，放到头接着从 0 放，所以首尾要接得上）。
+  打开、关掉动画的参数写 `.refresh()`，在 `studio_setup` 里照它给不给时间轴。时间轴是接口 0.13 就有的，宿主真的放、导出视频是从支持接口 0.21 的 SOOTY 起。
+- `studio_image(key, max_size)`：画面里用到的、插件自己画的图（纸纹、颗粒这类，`Layer::image`、`Fill::Pattern`；现成的底纹宿主画，不走这里），键自己起，宿主按键缓存；预览时要得小、导出时要得大，照 `max_size` 画。
 - `studio_mesh(key)`：三维场景里的网格（`node.mesh`），按键缓存。
 - 从 SOOTY 外面拖进来的文件也是一个 `Piece`：`asset.id` 只在这个窗口里有效，名字是文件名，标签、评分这些是空的，`read_image` 照样能读。
 - 运行时间：每次调用 15 秒。不能和 `export`、`tray`、`review`、`replace` 一起写，也不写 `[[commands.params]]`（参数由 `studio_setup` 给）。
@@ -1220,7 +1245,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.20.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.21.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1243,8 +1268,8 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.20，也照常加载 0.1 到 0.19 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
-- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.21，也照常加载 0.1 到 0.20 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上。
 
 ## 打包发布

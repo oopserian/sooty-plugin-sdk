@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.20。
+/// SOOTY 插件接口 0.21。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.19 的插件照常能加载（旧接口在 v0.1/ 到 v0.19/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.20 的插件照常能加载（旧接口在 v0.1/ 到 v0.20/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -41,7 +41,10 @@
 /// 还有「要在浏览器里存」（resolved 的 browser）：没有浏览器里的网页认不出来时，宿主请用户在浏览器里用扩展存。
 /// 0.20 多了工作台的两种参数：挪镜头（param-kind 的 pan，预览上两指推、右键拖），
 /// 截图的哪一块放进屏幕（param-kind 的 area，右边那一栏一张小图上拖框）。
-package sooty:plugin@0.20.0;
+/// 0.21 多了工作台的背景：三维场景后面画一张二维画面（stage 的 scenery，能动、能糊），一排小图格子挑一个（param-kind 的 swatches），
+/// 格子里能放用户自己的图（texture 的 user-image）；二维画面的一层能整个糊开（layer 的 blur）；
+/// 宿主现画的几种动态底纹（texture 的 shader，网格渐变、流纹这类），插件不用带图。
+package sooty:plugin@0.21.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -908,6 +911,28 @@ interface studio {
         /// 框最小是图的十分之一（照图的宽、高里短的那边量），最大到整张图正好放进框里；框可以超出图（超出的那块是空的），
         /// 只是不超出最大的框摆在正中时的范围。arg 读到「左,上,右,下」四个数
         area(area-range),
+        /// 接口 0.21 起：一排小图格子挑一个（背景这类看了样子才挑得出的），见 swatch-set。每格的小图是插件给的一张二维画面，
+        /// 宿主照 cover 画成方的。arg 读到选中的 value；swatch-set 的 user-image 是 true 时宿主在最后补一格放用户自己的图
+        /// （从电脑里选，或者从素材库、访达拖到这一格上），选了它 arg 读到「own」，插件用 texture 的 user-image(这个参数的 id) 画那张图
+        swatches(swatch-set),
+    }
+
+    /// 小图格子（接口 0.21 起），最多 24 格
+    record swatch-set {
+        items: list<swatch>,
+        /// 默认选哪个（swatch 的 value）。空的、没有这个时是第一个
+        value: string,
+        /// 最后补一格「用自己的图」
+        user-image: bool,
+    }
+
+    record swatch {
+        /// 不能是「own」
+        value: string,
+        /// 名字，悬浮提示上用，插件按界面语言给
+        name: string,
+        /// 小图：一张二维画面，宿主照 cover 画成方的（等比缩放到铺满、居中、多的裁掉）。最多 200 层，图只能用 studio-image 的和 shader
+        look: canvas,
     }
 
     /// 一张图的哪一块（接口 0.20 起）。四个数按那张图的宽、高算：0 是左边、顶上，1 是右边、底下，可以超出 0–1
@@ -1036,6 +1061,9 @@ interface studio {
         shadows: list<shadow>,
         /// 这一层画的是哪张素材（piece 的 slot）。写了的层宿主在预览上能拖、能换、能调裁切；一张素材写在它最外面的那层（组）上
         slot: option<u32>,
+        /// 接口 0.21 起：把这一层（组是整组合起来的样子）整个糊开，高斯模糊的半径（标准差的 2 倍，和 CSS 的 blur 一样），画布的单位。
+        /// 0 是不糊。软的光斑、极光、雾这类用它
+        blur: f32,
     }
 
     variant layer-kind {
@@ -1050,6 +1078,26 @@ interface studio {
         piece(u32),
         /// 插件自己画的图，键插件自己起：宿主没有这个键的图时调 studio-image 要，键一样就当成同一张图
         image(string),
+        /// 接口 0.21 起：用户在小图格子（param-kind 的 swatches，给的是那个参数的 id）里放的自己的图，宿主解码、转正，
+        /// 按要画多大取合适的大小。还没放图时画成透明的
+        user-image(string),
+        /// 接口 0.21 起：宿主现画的底纹，见 shader。照这一层的框画（fit 不管），放多大都清楚
+        shader(shader),
+    }
+
+    /// 宿主现画的底纹（接口 0.21 起）：几种现成的动态背景，照开源的 Paper Shaders（https://shaders.paper.design ，Apache-2.0）改写，
+    /// 宿主照要画多大现画。插件只给种类、颜色、参数和时刻，不用带图。
+    /// 一层的框当成 240 个像素高的画布（宽照比例），网格渐变这类照 cover 铺满，流纹这类 100 个像素一格。
+    /// 种类、每种的颜色和参数见 PLUGINS.md 的「现成的底纹」；认不得的种类画成第一个颜色，没给的参数用默认值，认不得的不管
+    record shader {
+        /// mesh-gradient、static-mesh-gradient、warp、grain-gradient、neuro-noise
+        kind: string,
+        /// 0xRRGGBBAA，最多 10 个
+        colors: list<u32>,
+        /// 参数的名字和值，最多 32 个。每种都认的：scale（放大几倍）、rotation（度）、offset-x、offset-y（按框算）
+        params: list<tuple<string, f32>>,
+        /// 走到哪一刻（秒）：会动的种类照它画。要动起来，插件拿 frame 的 time-ms 换算（乘上想要的快慢）
+        time: f32,
     }
 
     /// 一张图画进 (0, 0) 到 (width, height) 的框里
@@ -1232,6 +1280,8 @@ interface studio {
         /// 背景：和二维画面的 fill 一样，只是坐标按画面算（左上 (0, 0)、右下 (1, 1)，径向的 rx、ry 各占画面宽、高的比例）；
         /// 不能是 pattern，渐变最多 16 个颜色。none 是透明底（导出 PNG 时留透明，地面的影子是半透明的黑）
         backdrop: fill,
+        /// 接口 0.21 起：画在三维场景后面的一张二维画面（墙纸、照片这类），盖在 backdrop 上面，见 scenery
+        scenery: option<scenery>,
         /// 环境光绕竖轴转多少（弧度，从上往下看逆时针），反光跟着转。环境光是拍产品的摄影棚：0 时主光在左前上方（+z 是前），
         /// 前方偏右、略高的 (0.42, 0.38, 1) 方向有一道斜的长条光，朝 +z 的屏幕上反出的就是它。想让它正好反在屏幕上，照这个方向算转多少
         env-yaw: f32,
@@ -1239,6 +1289,16 @@ interface studio {
         exposure: f32,
         /// 最多 256 个
         nodes: list<node>,
+    }
+
+    /// 三维场景后面的二维画面（接口 0.21 起）。宿主照 cover 把它铺满画面（等比缩放、居中、多的裁掉），不跟着相机走，
+    /// 地面的影子、透明的东西（玻璃）落在它上面。有时间轴时插件照 frame 的 time-ms 画每一刻的样子（会动的背景），
+    /// 三维的部分没变时宿主只重画这一层。导出透明底时它也画上（要透明就不给它）
+    record scenery {
+        /// 和 compose 给的二维画面一样的规矩；图能用 studio-image 的和 user-image 的，不能用 piece 的
+        picture: canvas,
+        /// 整张糊开多少：高斯模糊的半径占画面高的比例（0 是不糊）。和景深一起用，背景像在焦外
+        blur: f32,
     }
 
     record camera {

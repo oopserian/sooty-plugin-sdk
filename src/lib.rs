@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.20）。
+//! SOOTY 插件 SDK（插件接口 0.21）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.20"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.21"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -1580,7 +1580,7 @@ pub mod studio {
     impl Layer {
         /// 一层，不变换、不透明、正常混合
         pub fn new(kind: LayerKind) -> Layer {
-            Layer { parent: None, kind, transform: vec![], opacity: 1.0, blend: BlendMode::Normal, mask: None, shadows: vec![], slot: None }
+            Layer { parent: None, kind, transform: vec![], opacity: 1.0, blend: BlendMode::Normal, mask: None, shadows: vec![], slot: None, blur: 0.0 }
         }
 
         /// 一张素材铺满 width × height 的框（fit 是 cover，用户调过的裁切宿主照着取），这一层记着是哪张素材
@@ -1591,6 +1591,17 @@ pub mod studio {
         /// 插件自己画的图（[`Plugin::studio_image`](super::Plugin::studio_image) 给）拉满 width × height 的框
         pub fn image(key: impl Into<String>, width: f32, height: f32) -> Layer {
             Layer::new(LayerKind::Picture(Picture { texture: Texture::Image(key.into()), width, height, fit: Fit::Stretch }))
+        }
+
+        /// 用户在小图格子 `param`（[`swatches`] 的参数 id）里放的自己的图铺满 width × height 的框（接口 0.21 起，fit 是 cover）。
+        /// 还没放图时是透明的
+        pub fn own(param: impl Into<String>, width: f32, height: f32) -> Layer {
+            Layer::new(LayerKind::Picture(Picture { texture: Texture::UserImage(param.into()), width, height, fit: Fit::Cover }))
+        }
+
+        /// 宿主现画的底纹（[`shader`]，接口 0.21 起）铺满 width × height 的框，放多大都清楚
+        pub fn shader(shader: Shader, width: f32, height: f32) -> Layer {
+            Layer::new(LayerKind::Picture(Picture { texture: Texture::Shader(shader), width, height, fit: Fit::Stretch }))
         }
 
         pub fn text(block: TextBlock) -> Layer {
@@ -1635,6 +1646,12 @@ pub mod studio {
         /// 加一条投影（偏移、模糊用画布的单位，不跟着这一层转）
         pub fn shadow(mut self, dx: f32, dy: f32, blur: f32, color: u32) -> Self {
             self.shadows.push(Shadow { dx, dy, blur, color });
+            self
+        }
+
+        /// 整层糊开（接口 0.21 起）：高斯模糊的半径（和 CSS 的 blur 一样），画布的单位。软的光斑、极光、雾这类用它
+        pub fn blur(mut self, radius: f32) -> Self {
+            self.blur = radius;
             self
         }
 
@@ -1779,6 +1796,49 @@ pub mod studio {
     /// `param("area", "截图", area(piece.slot, 0.46, (0.0, 0.0, 1.0, 1.0)))`
     pub fn area(slot: u32, aspect: f32, value: (f32, f32, f32, f32)) -> ParamKind {
         ParamKind::Area(AreaRange { slot, aspect, value })
+    }
+
+    /// 宿主现画的底纹（接口 0.21 起，画的时候用 [`Layer::shader`]）：种类见 PLUGINS.md 的「现成的底纹」，
+    /// 颜色、参数链着加，没给的参数用默认值：
+    /// `shader("mesh-gradient").colors(&[0x5100FFFF, 0x00FF80FF]).param("distortion", 0.8).time(t)`
+    pub fn shader(kind: impl Into<String>) -> Shader {
+        Shader { kind: kind.into(), colors: vec![], params: vec![], time: 0.0 }
+    }
+
+    impl Shader {
+        /// 颜色（0xRRGGBBAA），最多 10 个，每种怎么用见 PLUGINS.md
+        pub fn colors(mut self, colors: &[u32]) -> Self {
+            self.colors = colors.to_vec();
+            self
+        }
+
+        /// 一个参数，同名的以后加的为准
+        pub fn param(mut self, name: impl Into<String>, value: f32) -> Self {
+            self.params.push((name.into(), value));
+            self
+        }
+
+        /// 走到哪一刻（秒），会动的种类照它画
+        pub fn time(mut self, seconds: f32) -> Self {
+            self.time = seconds;
+            self
+        }
+    }
+
+    /// 小图格子里「用自己的图」那一格的值（接口 0.21 起）：[`swatches`] 的 `user_image` 是 true、用户选了那一格时 `arg` 读到它
+    pub const OWN: &str = "own";
+
+    /// 小图格子的一格（接口 0.21 起，放进 [`swatches`]）：`look` 是一张二维画面，宿主照 cover 画成方的，图只能用
+    /// [`Plugin::studio_image`](super::Plugin::studio_image) 的和 [`shader`]，最多 200 层
+    pub fn swatch(value: impl Into<String>, name: impl Into<String>, look: Canvas) -> Swatch {
+        Swatch { value: value.into(), name: name.into(), look }
+    }
+
+    /// 一排小图格子挑一个（接口 0.21 起，背景这类看了样子才挑得出的），最多 24 格，`value` 是默认选哪格（空的是第一个）；
+    /// `user_image` 时最后补一格放用户自己的图，选了它 `arg` 读到 [`OWN`]，画的时候用 [`Layer::own`]：
+    /// `param("bg", "背景", swatches(vec![swatch("dusk", "黄昏", dusk(64.0))], "dusk", true))`
+    pub fn swatches(items: Vec<Swatch>, value: impl Into<String>, user_image: bool) -> ParamKind {
+        ParamKind::Swatches(SwatchSet { items, value: value.into(), user_image })
     }
 
     /// 只有参数、没有时间轴、导出尺寸用宿主默认的
