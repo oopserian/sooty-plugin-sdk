@@ -368,6 +368,26 @@ Ok(CommandResult::replaced(vec![replace_file(&a.id, smaller)], ""))
 - 不能和 `export`、`tray` 一起写。没写 `replace` 的命令返回的 `replaced` 宿主不收。
 - 要几张一起跑、显示进度的写上 `batch`：宿主几批同时交给插件，一批出错接着做别的批。
 
+#### 库外的文件
+
+```toml
+[[commands]]
+id = "compress"
+title = "压缩图片"
+action = "压缩"
+replace = true
+outside = true
+extensions = ["jpg", "png", "webp"]
+```
+
+写了 `outside = true` 的命令也能处理素材库外面的文件：用户在访达、桌面、别的应用里拖着文件时，SOOTY 把能用的命令列出来，文件拖到哪个上就交给哪个，不导入素材库。
+
+- 交来的素材是宿主照文件临时包的：有 `name`、`ext`、`size`，认得的图片有 `width`、`height`，`folders` 是文件所在的那个文件夹的名字；没有标签、评分、备注、来源网址、`extra`、字段，也没有缩略图。`id` 只在这次调用里有用。
+- 结果存在原文件旁边，原文件不动：`replaced` 不换原文件，另存成「原名 动作.扩展名」（动作是清单的 `action`，没写用 `title`），和原来一模一样的不存；`new_files` 用你起的名字，存在 `from` 的那个文件旁边（没写 `from` 的存在这批第一个旁边）。同名的宿主自动改名，不覆盖。`patches` 没有素材可改，不收。
+- 参数用用户上次填的，没填过的用默认值，用户看了结果能改参数再跑一次。
+- 不能和 `tray = true` 一起写。工作台命令（`studio = true`）不用写，本来就能。
+- `outside` 只是清单里的键，哪一版接口都能写，旧版 SOOTY 不认识会忽略。
+
 #### 工作台（接口 0.13）
 
 ```toml
@@ -1270,7 +1290,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 - 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.21，也照常加载 0.1 到 0.20 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上。
 
 ## 打包发布
 
