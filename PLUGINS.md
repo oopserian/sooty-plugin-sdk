@@ -112,7 +112,7 @@ cp sooty-plugin.toml "$DIR/"
 cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 ```
 
-打开 SOOTY 设置（⌘,）的「插件」页，点「重新加载」。选中几个素材，详情面板最下面的「插件命令」里就有「标出大文件」了。
+打开 SOOTY 设置（⌘,）的「插件」页，点「重新加载」。选中几个素材，点详情面板里名字下面那行的拼图块按钮（插件命令），菜单里就有「标出大文件」了；右键菜单的「插件」里也有。
 
 开发时也可以用环境变量 `SOOTY_PLUGIN_DIR=/path/to/dir` 指定一个插件目录。同一个 id 的插件按这个顺序用前面的：`SOOTY_PLUGIN_DIR`、插件目录 `plugins/`、插件中心装的和随 SOOTY 附带的。
 
