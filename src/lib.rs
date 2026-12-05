@@ -64,7 +64,8 @@ pub trait Plugin {
         Err(tr("这个插件不生成缩略图", "This plugin doesn't generate thumbnails").into())
     }
 
-    /// 能力 `[import_hook]`：素材导入后调用（每批最多 500 个），返回要做的修改
+    /// 能力 `[import_hook]`：素材导入后调用（每批最多 500 个），返回要做的修改。
+    /// 声明了字段的插件，原文件换了内容以后还会再调一次，从新文件里重新读：这一次宿主只收它自己的字段
     fn on_import(_assets: Vec<Asset>) -> Result<Vec<AssetPatch>, String> {
         Ok(vec![])
     }
