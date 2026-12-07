@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.21。
+/// SOOTY 插件接口 0.22。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.20 的插件照常能加载（旧接口在 v0.1/ 到 v0.20/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.21 的插件照常能加载（旧接口在 v0.1/ 到 v0.21/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -44,7 +44,10 @@
 /// 0.21 多了工作台的背景：三维场景后面画一张二维画面（stage 的 scenery，能动、能糊），一排小图格子挑一个（param-kind 的 swatches），
 /// 格子里能放用户自己的图（texture 的 user-image）；二维画面的一层能整个糊开（layer 的 blur）；
 /// 宿主现画的几种动态底纹（texture 的 shader，网格渐变、流纹这类），插件不用带图。
-package sooty:plugin@0.21.0;
+/// 0.22 多了工作台里的视频：交来的视频带着帧率、有没有声音（piece 的 fps、sound），插件能指定放视频的哪一刻（texture 的 clip），
+/// 导出视频时带上哪段声音（timeline 的 sound）；还有机位点（param 的 keyframes）：宿主在进度条上记几个时刻的值，
+/// 播放、导出时插出中间的值，镜头自己动；几种现成的运镜（setup 的 moves）。
+package sooty:plugin@0.22.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -831,6 +834,10 @@ interface studio {
         texts: list<tuple<string, string>>,
         /// 用户在预览上拖角缩放了多少：1 是没动过，绕插件排的那块的中心缩放（接口 0.14 起）。画面的 free 是 false 时一直是 1
         scale: f32,
+        /// 接口 0.22 起：视频平均每秒几帧，图片和读不出来的是 none。给时间线定帧率用（录屏常是 60 帧）
+        fps: option<f32>,
+        /// 接口 0.22 起：视频里有没有声音，图片是 false
+        sound: bool,
     }
 
     /// 裁切：留下的那块的中心（占原图宽、高的比例，0–1）和放大倍数（1 是刚好铺满框，越大留得越少）
@@ -865,6 +872,19 @@ interface studio {
         /// 常用镜头（shots）选中着哪个，再把那个镜头的参数换一次。导出尺寸照 preset 的 id 留着选的那种，没了回到第一种。
         /// 给换设备、换排法这类一换就要换掉别的参数（镜头、范围、导出尺寸）的选项用；别的参数写 false，换了只重画
         refresh: bool,
+        /// 接口 0.22 起：能记机位点。有时间轴时用户在进度条上记几个时刻（机位点），每个点记下所有标了 keyframes 的参数在那一刻的值，
+        /// 常用镜头（shots）换过的、参数里没有的 id 也一起记。播放、导出时宿主照时刻在前后两个点之间插出中间的值
+        /// （先慢、再快、再慢），compose 里 arg 读到的就是插出来的值；第一个点之前、最后一个点之后停在那个点上。
+        /// 一个点都没有时照常读用户调的值。能插的是数：number、orbit、focus、zoom、pan 和逗号分开的几个数
+        /// （orbit 左右的范围是一整圈时绕近的那边）；别的种类标了也不插，读到的是前面那个点记下的值。
+        /// studio-setup 里读到的是用户调的值，不是插出来的
+        keyframes: bool,
+        /// 接口 0.22 起：放进右边那一栏的哪块卡片，写的是卡片的标题（插件按界面语言给，比如「设备」「镜头」「背景」）。
+        /// 连着几个参数写的标题一样的放进同一块卡片（中间隔着不显示的参数不算断开），宿主照参数的先后排；
+        /// 名字和卡片标题一样的参数不再写名字（卡片里只有一个主要的参数时，把它的名字写成标题）。
+        /// none 的不进卡片，照老样子一个个排。几块卡片里的控件比卡片外面的紧凑一点：选项格子排成一排图标、名字写在底下，
+        /// 常用镜头是图标带名字的按钮，开关是一行名字带拨动开关
+        group: option<string>,
     }
 
     variant param-kind {
@@ -967,6 +987,8 @@ interface studio {
         value: string,
         name: string,
         disabled: bool,
+        /// 接口 0.22 起：分段按钮上名字前面画一个这个颜色的小圆点（机身、外壳的颜色这类），0xRRGGBBAA。风格（styles）的不画
+        color: option<u32>,
     }
 
     record number-range {
@@ -998,6 +1020,9 @@ interface studio {
         timeline: option<timeline>,
         /// 导出尺寸，第一个是默认的，最多 16 个。空的时宿主给长边 2048、4096 像素两种
         presets: list<preset>,
+        /// 接口 0.22 起：几种现成的运镜，最多 8 个，见 camera-move。有时间轴、有标了 keyframes 的参数时宿主在右边那一栏排成一排简笔图标，
+        /// 点一下把进度条上的机位点换成它的
+        moves: list<camera-move>,
     }
 
     record timeline {
@@ -1005,6 +1030,35 @@ interface studio {
         duration-ms: u32,
         /// 每秒几帧，1–120
         fps: u32,
+        /// 接口 0.22 起：导出视频时带上哪段声音，none 是不带。用户在预览上关了声音时宿主也不带
+        sound: option<soundtrack>,
+    }
+
+    /// 导出视频带的声音（接口 0.22 起）：时间线的第 t 毫秒放素材的第 from-ms + t 毫秒，一样快。
+    /// 素材比时间线短的后面没声音；素材没有声音（piece 的 sound 是 false）时不带
+    record soundtrack {
+        /// 哪张素材（piece 的 slot）
+        slot: u32,
+        from-ms: u32,
+    }
+
+    /// 一种现成的运镜（接口 0.22 起），比如缓缓推近、绕半圈、慢慢升起
+    record camera-move {
+        /// 名字，悬浮提示上用，插件按界面语言给
+        name: string,
+        /// 简笔图标：和 shot 的一样，24×24 格子里的 SVG 路径的 d，宿主照字色描 1.5 宽的圆头线。不合格的整个不要
+        icon: string,
+        /// 机位点，2 到 16 个，按 at 从小到大
+        keys: list<move-key>,
+        /// true 时 keys 里的数是加在用户点下去那一刻调的值上的（几个数的逐个加），从用户摆好的角度起动；false 是直接换成这些值
+        relative: bool,
+    }
+
+    record move-key {
+        /// 在时间线的哪：占要导出的那一段的几成（0–1，用户没截过就是整条）
+        at: f32,
+        /// 这个点上的值：(参数 id, 值)，和 shot 的 values 一样（可以有参数里没有的 id），最多 8 个。没写到的标了 keyframes 的参数用用户调的值
+        values: list<tuple<string, string>>,
     }
 
     record preset {
@@ -1074,8 +1128,11 @@ interface studio {
     }
 
     variant texture {
-        /// 一张素材（piece 的 slot）：宿主解码（视频取 frame.time-ms 那一刻），按要画多大取合适的大小
+        /// 一张素材（piece 的 slot）：宿主解码（视频取 frame.time-ms 那一刻），按要画多大取合适的大小。
+        /// 接口 0.22 起写明：视频的第几毫秒就是时间线的第几毫秒，比视频长的地方停在最后一帧，没有时间轴时是第一帧
         piece(u32),
+        /// 接口 0.22 起：视频素材在插件指定的那一刻的画面（截一段、循环、慢放、停在一帧这类），见 clip。图片当成 piece
+        clip(clip),
         /// 插件自己画的图，键插件自己起：宿主没有这个键的图时调 studio-image 要，键一样就当成同一张图
         image(string),
         /// 接口 0.21 起：用户在小图格子（param-kind 的 swatches，给的是那个参数的 id）里放的自己的图，宿主解码、转正，
@@ -1083,6 +1140,14 @@ interface studio {
         user-image(string),
         /// 接口 0.21 起：宿主现画的底纹，见 shader。照这一层的框画（fit 不管），放多大都清楚
         shader(shader),
+    }
+
+    /// 视频素材的哪一刻（接口 0.22 起）。宿主顺着往后要的连着解，往回跳、跳得远的要从前面的关键帧解过来，预览时可能先给附近的一帧
+    record clip {
+        /// piece 的 slot
+        slot: u32,
+        /// 视频的第几毫秒，比视频长的停在最后一帧
+        at-ms: u32,
     }
 
     /// 宿主现画的底纹（接口 0.21 起）：几种现成的动态背景，照开源的 Paper Shaders（https://shaders.paper.design ，Apache-2.0）改写，
@@ -1295,7 +1360,7 @@ interface studio {
     /// 地面的影子、透明的东西（玻璃）落在它上面。有时间轴时插件照 frame 的 time-ms 画每一刻的样子（会动的背景），
     /// 三维的部分没变时宿主只重画这一层。导出透明底时它也画上（要透明就不给它）
     record scenery {
-        /// 和 compose 给的二维画面一样的规矩；图能用 studio-image 的和 user-image 的，不能用 piece 的
+        /// 和 compose 给的二维画面一样的规矩；图能用 studio-image 的和 user-image 的，不能用 piece、clip 的
         picture: canvas,
         /// 整张糊开多少：高斯模糊的半径占画面高的比例（0 是不糊）。和景深一起用，背景像在焦外
         blur: f32,

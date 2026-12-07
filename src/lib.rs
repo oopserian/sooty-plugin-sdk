@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.21）。
+//! SOOTY 插件 SDK（插件接口 0.22）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.21"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.22"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -1525,6 +1525,11 @@ pub mod studio {
         pub fn text(&self, key: &str) -> Option<&str> {
             self.texts.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
         }
+
+        /// 是视频（宿主读得出时长）。接口 0.22 起时间线的长短、帧率可以照它定：[`Piece::fps`]、`duration_ms`
+        pub fn is_video(&self) -> bool {
+            self.duration_ms.is_some_and(|d| d > 0)
+        }
     }
 
     /// 2×3 的变换：a b c d e f，和 SVG 的 matrix 一样（x' = a·x + c·y + e，y' = b·x + d·y + f）
@@ -1592,6 +1597,12 @@ pub mod studio {
         /// 插件自己画的图（[`Plugin::studio_image`](super::Plugin::studio_image) 给）拉满 width × height 的框
         pub fn image(key: impl Into<String>, width: f32, height: f32) -> Layer {
             Layer::new(LayerKind::Picture(Picture { texture: Texture::Image(key.into()), width, height, fit: Fit::Stretch }))
+        }
+
+        /// 视频素材在 `at_ms` 那一刻的画面铺满 width × height 的框（接口 0.22 起，fit 是 cover）：截一段、循环、慢放、停在一帧这类，
+        /// 照时间线的那一刻放用 [`Layer::piece`] 就行。图片当成 [`Layer::piece`]，这一层也记着是哪张素材
+        pub fn clip(slot: u32, at_ms: u32, width: f32, height: f32) -> Layer {
+            Layer::new(LayerKind::Picture(Picture { texture: Texture::Clip(Clip { slot, at_ms }), width, height, fit: Fit::Cover })).slot(slot)
         }
 
         /// 用户在小图格子 `param`（[`swatches`] 的参数 id）里放的自己的图铺满 width × height 的框（接口 0.21 起，fit 是 cover）。
@@ -1739,7 +1750,7 @@ pub mod studio {
 
     /// 右边那一栏的一个参数
     pub fn param(id: impl Into<String>, name: impl Into<String>, kind: ParamKind) -> Param {
-        Param { id: id.into(), name: name.into(), kind, when: vec![], refresh: false }
+        Param { id: id.into(), name: name.into(), kind, when: vec![], refresh: false, keyframes: false, group: None }
     }
 
     impl Param {
@@ -1752,6 +1763,18 @@ pub mod studio {
         /// `studio_setup` 里用 `arg` 读得到现在的值；定义没变的参数宿主留着用户调过的值
         pub fn refresh(mut self) -> Self {
             self.refresh = true;
+            self
+        }
+        /// 能记机位点（接口 0.22 起）：有时间轴时用户在进度条上记几个时刻的值，播放、导出时宿主插出中间的值，
+        /// `compose` 里 `arg` 读到的就是这一刻的值。拖着转、推近、挪镜头、焦点这类给镜头动起来用
+        pub fn keyframes(mut self) -> Self {
+            self.keyframes = true;
+            self
+        }
+        /// 放进右边那一栏的哪块卡片（接口 0.22 起），`title` 是卡片的标题：连着几个写一样标题的放进同一块，
+        /// 名字和标题一样的参数不再写名字。`param("device", "设备", tiles(..)).group("设备")`
+        pub fn group(mut self, title: impl Into<String>) -> Self {
+            self.group = Some(title.into());
             self
         }
     }
@@ -1776,12 +1799,17 @@ pub mod studio {
 
     /// 一个选项
     pub fn choice(value: impl Into<String>, name: impl Into<String>) -> OptionItem {
-        OptionItem { value: value.into(), name: name.into(), disabled: false }
+        OptionItem { value: value.into(), name: name.into(), disabled: false, color: None }
     }
 
     impl OptionItem {
         pub fn disabled(mut self, disabled: bool) -> Self {
             self.disabled = disabled;
+            self
+        }
+        /// 分段按钮上名字前面的小圆点（接口 0.22 起），`0xRRGGBBAA`：`choice("silver", "银色").color(0xD9DADCFF)`
+        pub fn color(mut self, rgba: u32) -> Self {
+            self.color = Some(rgba);
             self
         }
     }
@@ -1842,15 +1870,47 @@ pub mod studio {
         ParamKind::Swatches(SwatchSet { items, value: value.into(), user_image })
     }
 
+    /// 一种现成的运镜（接口 0.22 起，放进 [`Setup::moves`]）：`icon` 和 [`shot`] 的一样，`keys` 是 2 到 16 个机位点（[`move_key`]），
+    /// 按时刻从小到大：`camera_move("缓缓推近", "M4 12h12M12 8l4 4-4 4", vec![move_key(0.0, &[("zoom", "1")]), move_key(1.0, &[("zoom", "1.6")])])`
+    pub fn camera_move(name: impl Into<String>, icon: impl Into<String>, keys: Vec<MoveKey>) -> CameraMove {
+        CameraMove { name: name.into(), icon: icon.into(), keys, relative: false }
+    }
+
+    impl CameraMove {
+        /// 机位点里的数加在用户点下去那一刻调的值上（几个数逐个加），从用户摆好的角度起动
+        pub fn relative(mut self) -> Self {
+            self.relative = true;
+            self
+        }
+    }
+
+    /// 运镜的一个机位点（接口 0.22 起）：`at` 是占整条时间线的几成（0–1），`values` 和 [`shot`] 的一样
+    pub fn move_key(at: f32, values: &[(&str, &str)]) -> MoveKey {
+        MoveKey { at, values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+    }
+
     /// 只有参数、没有时间轴、导出尺寸用宿主默认的
     pub fn setup(params: Vec<Param>) -> Setup {
-        Setup { params, timeline: None, presets: vec![] }
+        Setup { params, timeline: None, presets: vec![], moves: vec![] }
     }
 
     impl Setup {
         /// 画面会动：多长、每秒几帧，导出成视频
         pub fn timeline(mut self, duration_ms: u32, fps: u32) -> Self {
-            self.timeline = Some(Timeline { duration_ms, fps });
+            self.timeline = Some(Timeline { duration_ms, fps, sound: None });
+            self
+        }
+        /// 导出视频时带上第 `slot` 张素材的声音（接口 0.22 起）：时间线的第 t 毫秒放它的第 `from_ms` + t 毫秒。
+        /// 先调 [`Setup::timeline`]；素材没有声音（[`Piece::sound`] 是 false）时宿主不带
+        pub fn sound(mut self, slot: u32, from_ms: u32) -> Self {
+            if let Some(t) = &mut self.timeline {
+                t.sound = Some(Soundtrack { slot, from_ms });
+            }
+            self
+        }
+        /// 加一种现成的运镜（接口 0.22 起），最多 8 个
+        pub fn moves(mut self, moves: Vec<CameraMove>) -> Self {
+            self.moves.extend(moves);
             self
         }
         /// 加一种导出尺寸，先加的是默认的

@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.21.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.22.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.21.x` 对应清单里的 `api = "0.21"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.22.x` 对应清单里的 `api = "0.22"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.21.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.21"
+api = "0.22"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.21"` |
+| `api` | 用的接口版本，比如 `"0.22"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -437,6 +437,10 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     宿主画一次就留着，不跟着别的参数变；最多 200 层，只能用你自己画的图（`Layer::image`、`Fill::Pattern`）和现成的底纹（`Layer::shader`），不能用交来的素材。
     能放自己的图的，最后一格是「+」：用户选一张图（或者把图拖到这一格上），这个参数读到 `OWN`（`"own"`，所以别拿它当值），
     画的时候用 `Layer::own(参数 id, 宽, 高)` 把那张图铺满框（和 `Layer::piece` 一样照 cover 裁）。
+  - 分块（接口 0.22 起）：参数多的，用 `.group(标题)` 把一起调的几个放进一块卡片（比如「设备」「镜头」「背景」），标题照界面语言给。
+    连着几个写一样标题的进同一块（中间隔着不显示的参数不算断开），名字和标题一样的参数不再写名字（卡片里只有一个主要的参数时，把它的名字写成标题）；
+    没写的照老样子一个个排。卡片里的控件紧凑一点：`Tiles` 排成一排图标、名字写在底下（名字长的放不下时分几行），`Shots` 是图标带名字的按钮，`Toggle` 是一行名字带拨动开关。
+    `Segment` 的选项可以写 `.color(0xRRGGBBAA)`，名字前面画一个这个颜色的小圆点（机身、外壳的颜色这类）。
   - 一换就要换掉别的参数的（换设备以后镜头、角度范围、导出尺寸都不一样），在那个参数上写 `.refresh()`（接口 0.18 起）：用户换了它，宿主再调一次 `studio_setup`，
     这时 `arg` 读得到现在每个参数的值，照着给新的一套。宿主照新给的排右边那一栏：id 和定义（种类、选项、范围、默认值）都没变的参数留着用户调过的值，
     变了的、新加的回到新的默认值，常用镜头选中着哪个就把那个镜头的参数再换一次，导出尺寸照 `preset` 的 id 留着。别的参数不用写，换了只重画。
@@ -504,6 +508,25 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
 - 会动的画面：`studio_setup` 给了时间轴（`timeline(时长毫秒, 一秒几帧)`）的，宿主在预览上一圈圈放（底下有放、停的按钮，停着时画停下的那一刻），
   导出多一种 MP4，存成图时存预览上的那一刻。每一帧调一次 `compose`，`frame.time_ms` 是第几毫秒（0 到时长，放到头接着从 0 放，所以首尾要接得上）。
   打开、关掉动画的参数写 `.refresh()`，在 `studio_setup` 里照它给不给时间轴。时间轴是接口 0.13 就有的，宿主真的放、导出视频是从支持接口 0.21 的 SOOTY 起。
+- 视频（接口 0.22 起）：命令的 `kinds` 写上 `"video"`，交来的视频是一个 `Piece`，`duration_ms` 是时长、`fps` 是平均每秒几帧、`sound` 是有没有声音（`piece.is_video()` 判断是不是视频）。
+  - 照时间线放：和图片一样用 `Layer::piece`，视频的第几毫秒就是时间线的第几毫秒，比视频长的地方停在最后一帧，没有时间轴时是第一帧。
+    时间轴照视频给（`timeline(视频的时长, 视频的帧率取整)`，时长最多 10 分钟、帧率最多 120），首尾就是视频的首尾。
+  - 自己挑哪一刻：`Layer::clip(slot, 毫秒, 宽, 高)`，截一段、循环、慢放、停在一帧这类。宿主顺着往后要的连着解，往回跳、跳得远的要从前面的关键帧解过来，
+    预览时可能先给附近的一帧、解到了再换，导出时每一帧都是准的。图片当成 `Layer::piece`。背景画面（`scenery`）里不能用。
+  - 声音：`setup(..).timeline(..).sound(slot, 从第几毫秒)` 让导出的 MP4 带上那张素材的声音，时间线的第 t 毫秒放它的第「从第几毫秒 + t」毫秒，一样快；
+    没有声音的素材、用户在预览上关了声音的不带。预览时宿主照同一个设置放声音。
+  - 用户在进度条上能拖着看哪一刻，存成图时存的就是那一刻；能截一段（拖进度条两头）只导出那段，你照常按整条时间线画，不用管。
+- 机位点（接口 0.22 起）：有时间轴时，参数写 `.keyframes()` 的能动起来。用户在进度条上记几个时刻（机位点），每个点记下所有写了 `keyframes` 的参数在那一刻的值
+  （常用镜头换过的、参数里没有的 id 也一起记）；播放、导出时宿主照时刻在前后两个点之间插出中间的值（先慢、再快、再慢），`compose` 里 `arg` 读到的就是这一刻的值，
+  第一个点之前、最后一个点之后停在那个点上；一个点都没有时照常读用户调的值。所以写一次 `compose` 就好，不用自己算动画。
+  - 能插的是数：`Number`、`Orbit`、`Focus`、`Zoom`、`Pan` 和逗号分开的几个数；`Orbit` 左右的范围是一整圈时绕近的那边。别的种类写了也不插，读到前面那个点记下的值。
+  - 给相机用的参数（`Orbit`、`Zoom`、`Pan`、`Focus`，相机对着哪一点这类不显示的 id）都写上，用户摆一个角度记一个点，镜头就照着走。
+  - `studio_setup` 里读到的是用户调的值，不是插出来的。
+  - 现成的运镜：`setup(..).moves(vec![camera_move(名字, 图标, vec![move_key(0.0, &[..]), move_key(1.0, &[..])])])`，宿主在右边那一栏排成一排简笔图标，
+    点一下把进度条上的机位点换成它的（用户之后照样能改、能撤销）。最多 8 个，每个 2 到 16 个点，`at` 是占要导出的那一段的几成（0–1，一个比一个大；用户没截过就是整条时间线），
+    每个点最多换 8 个参数，写法和常用镜头的 `values` 一样；没写到的写了 `keyframes` 的参数用用户调的值，没写 `keyframes` 的参数不能换（宿主去掉）。
+    `.relative()` 的运镜里的数加在用户点下去那一刻调的值上（几个数逐个加），从用户摆好的角度起动，比如「绕半圈」写左右 0 到 π。
+    图标和常用镜头的一样。缓缓推近、绕半圈、慢慢升起、横着摇过这类挑几个差得开的。
 - `studio_image(key, max_size)`：画面里用到的、插件自己画的图（纸纹、颗粒这类，`Layer::image`、`Fill::Pattern`；现成的底纹宿主画，不走这里），键自己起，宿主按键缓存；预览时要得小、导出时要得大，照 `max_size` 画。
 - `studio_mesh(key)`：三维场景里的网格（`node.mesh`），按键缓存。
 - 从 SOOTY 外面拖进来的文件也是一个 `Piece`：`asset.id` 只在这个窗口里有效，名字是文件名，标签、评分这些是空的，`read_image` 照样能读。
@@ -1267,7 +1290,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.21.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.22.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1290,8 +1313,8 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.21，也照常加载 0.1 到 0.20 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
-- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.22，也照常加载 0.1 到 0.21 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上。
 
 ## 打包发布
