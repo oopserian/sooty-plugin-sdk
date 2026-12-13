@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.22）。
+//! SOOTY 插件 SDK（插件接口 0.23）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.22"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.23"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -47,7 +47,9 @@ pub use bindings::sooty::plugin::types::{
     Series, Sheet, SimilarAsset, SizeEstimate, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
 };
-pub use bindings::sooty::plugin::web_types::{Download, MediaSource, PageGlobal, Resolved, SplitStreams, WebMedia, WebPage, WebVariant};
+pub use bindings::sooty::plugin::web_types::{
+    Download, MediaSource, PageGlobal, Resolved, SpanKind, SplitStreams, TextSpan, WebAuthor, WebMedia, WebPage, WebPost, WebQuote, WebStat, WebVariant,
+};
 /// 本机推理的模型句柄（[`load_model`] 拿）。叫 OnnxModel 是为了和 3D 模型的 [`Model`] 分开
 pub use bindings::sooty::plugin::host::Model as OnnxModel;
 pub use bindings::{Analysis, Asset, AssetPatch, CommandResult, File, Guest, PanelContent, Thumbnail};
@@ -198,7 +200,8 @@ pub trait Plugin {
     /// 有它时先从它里面找。要问网站就用 [`http_get`] 这些（域名要在清单 `[network]` 里）。不归你管的网页返回 [`Resolved::Pass`]。
     /// 内容是网页打开以后才用脚本要来的，在清单 `[resolver]` 的 `globals` 里写上要网页里的哪个变量（接口 0.19 起），
     /// 从浏览器里存时用 [`WebPage::global`] 拿；没有浏览器里的网页就认不出来的（`page.html` 是空的），返回
-    /// [`Resolved::Browser`] 和一句为什么，SOOTY 会请用户在浏览器里用扩展存。最多 60 秒
+    /// [`Resolved::Browser`] 和一句为什么，SOOTY 会请用户在浏览器里用扩展存。
+    /// 网页是一条帖子时（接口 0.23 起）交回整条帖子：[`Resolved::Post`]，用 [`web_post`] 建。最多 60 秒
     fn resolve(_page: WebPage) -> Result<Resolved, String> {
         Ok(Resolved::Pass)
     }
@@ -1074,6 +1077,145 @@ impl WebPage {
     /// 不是从浏览器里存的、网页上没有这个变量的是 `None`
     pub fn global(&self, path: &str) -> Option<&str> {
         self.globals.iter().find(|g| g.path == path).map(|g| g.json.as_str())
+    }
+}
+
+/// 帖子的作者（接口 0.23 起）：`author("名字").handle("账号").avatar(download(头像))`
+pub fn author(name: impl Into<String>) -> WebAuthor {
+    WebAuthor { name: name.into(), handle: String::new(), url: String::new(), avatar: None }
+}
+
+impl WebAuthor {
+    /// 账号，不带 @
+    pub fn handle(mut self, handle: impl Into<String>) -> Self {
+        self.handle = handle.into();
+        self
+    }
+    /// 主页的网址
+    pub fn url(mut self, url: impl Into<String>) -> Self {
+        self.url = url.into();
+        self
+    }
+    /// 头像，SOOTY 下载、缩小后存进帖子里
+    pub fn avatar(mut self, d: Download) -> Self {
+        self.avatar = Some(d);
+        self
+    }
+}
+
+impl TextSpan {
+    /// 普通的字
+    pub fn plain(text: impl Into<String>) -> TextSpan {
+        TextSpan { kind: SpanKind::Plain, text: text.into(), link: String::new() }
+    }
+    /// 链接：`text` 照网页上显示的写（缩短过的就写缩短的），`url` 是它指向的网址
+    pub fn link(text: impl Into<String>, url: impl Into<String>) -> TextSpan {
+        TextSpan { kind: SpanKind::Link, text: text.into(), link: url.into() }
+    }
+    /// @ 了谁：`text` 是显示的（`@abc`），`url` 是那人的主页，没有写空的
+    pub fn mention(text: impl Into<String>, url: impl Into<String>) -> TextSpan {
+        TextSpan { kind: SpanKind::Mention, text: text.into(), link: url.into() }
+    }
+    /// 话题、标签：`text` 是显示的（`#abc`），`url` 是话题页，没有写空的
+    pub fn tag(text: impl Into<String>, url: impl Into<String>) -> TextSpan {
+        TextSpan { kind: SpanKind::Tag, text: text.into(), link: url.into() }
+    }
+}
+
+/// 一条帖子（接口 0.23 起），交回 [`Resolved::Post`]：`web_post(author("名字")).url(网址).text(正文).media(图)`。
+/// 网址不写用交来的网页的网址
+pub fn web_post(author: WebAuthor) -> WebPost {
+    WebPost {
+        url: String::new(),
+        site: String::new(),
+        author,
+        title: String::new(),
+        text: vec![],
+        published: String::new(),
+        stats: vec![],
+        media: vec![],
+        quote: None,
+        tags: vec![],
+        extra: vec![],
+    }
+}
+
+impl WebPost {
+    /// 这条帖子固定的网址（不带跟踪参数、不是短链接），同一条再存 SOOTY 照它认出来
+    pub fn url(mut self, url: impl Into<String>) -> Self {
+        self.url = url.into();
+        self
+    }
+    /// 网站的名字，给人看的（照界面语言写，[`tr`]），不写 SOOTY 写域名
+    pub fn site(mut self, site: impl Into<String>) -> Self {
+        self.site = site.into();
+        self
+    }
+    /// 标题，短帖子不写
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+    /// 正文，一段段（[`TextSpan`]）按顺序
+    pub fn text(mut self, spans: Vec<TextSpan>) -> Self {
+        self.text = spans;
+        self
+    }
+    /// 发的时间：ISO 8601，带时区（`2026-01-02T03:04:05Z`）
+    pub fn published(mut self, at: impl Into<String>) -> Self {
+        self.published = at.into();
+        self
+    }
+    /// 一个数：`reply`、`repost`、`quote`、`like`、`save`、`view`、`share`、`coin`、`danmaku`
+    pub fn stat(mut self, key: impl Into<String>, count: u64) -> Self {
+        self.stats.push(WebStat { key: key.into(), count });
+        self
+    }
+    /// 一张图、一个视频（[`web_media`]），按帖子里的顺序一个个加
+    pub fn media(mut self, m: WebMedia) -> Self {
+        self.media.push(m);
+        self
+    }
+    /// 引用的另一条帖子（[`web_quote`]）
+    pub fn quote(mut self, q: WebQuote) -> Self {
+        self.quote = Some(q);
+        self
+    }
+    /// 加在帖子上的标签
+    pub fn tag(mut self, tag: impl Into<String>) -> Self {
+        self.tags.push(tag.into());
+        self
+    }
+    /// 本插件的字段，存在帖子上
+    pub fn field(mut self, id: impl Into<String>, v: impl ToString) -> Self {
+        self.extra.push((id.into(), v.to_string()));
+        self
+    }
+}
+
+/// 帖子引用的另一条帖子（接口 0.23 起）：`web_quote(网址, author("名字")).text(正文)`
+pub fn web_quote(url: impl Into<String>, author: WebAuthor) -> WebQuote {
+    WebQuote { url: url.into(), author, title: String::new(), text: vec![], published: String::new(), media: vec![] }
+}
+
+impl WebQuote {
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+    pub fn text(mut self, spans: Vec<TextSpan>) -> Self {
+        self.text = spans;
+        self
+    }
+    /// 写法和 [`WebPost::published`] 一样
+    pub fn published(mut self, at: impl Into<String>) -> Self {
+        self.published = at.into();
+        self
+    }
+    /// 它的图和视频，SOOTY 一起存
+    pub fn media(mut self, m: WebMedia) -> Self {
+        self.media.push(m);
+        self
     }
 }
 

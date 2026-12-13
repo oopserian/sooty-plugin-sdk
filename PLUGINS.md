@@ -21,7 +21,7 @@ my-plugin/
 | 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
-| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址 | 0.12 |
+| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23） | 0.12 |
 
 一个插件可以有好几种能力。不管哪种能力，都能用宿主给的功能：读素材文件、改素材、写字段、生成新文件、图上的区域、设置项、联网、本机 AI、本机推理，见「宿主给的功能」。
 
@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.22.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.23.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.22.x` 对应清单里的 `api = "0.22"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.23.x` 对应清单里的 `api = "0.23"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.22.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.22"
+api = "0.23"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.22"` |
+| `api` | 用的接口版本，比如 `"0.23"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -906,7 +906,7 @@ impl Plugin for MyReader {
 - 一行一个 `TextLine`：`text`、`score`（0–1）、`x`、`y`、`w`、`h`（占图宽、高的比例，原点在左上角）。从上到下、从左到右排好。
 - 认不出字返回空列表，不是错误。最多 2000 行，一行最多 1000 个字。
 
-### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19）
+### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19，帖子和「存」按钮 0.23）
 
 用户把网页的网址交给 SOOTY 时，对得上清单 `[resolver]` 的插件认出网页上的视频、图片，交回下载地址。下载、合成、导入都由宿主做，插件不碰文件。
 
@@ -993,6 +993,59 @@ let Some(html) = page.html else {
     return Ok(Resolved::Browser(tr("要登录后在网页里才看得到", "You need to sign in to see it on the web").into()));
 };
 ```
+
+#### 帖子（接口 0.23 起）
+
+网页是一条帖子、一个视频页、一篇笔记这类有作者、有正文的东西时，交回 `Resolved::Post`，不用 `Resolved::Media`。SOOTY 把它存成一条帖子：
+作者、头像、正文、发的时间、数都存在帖子里，素材库里一条帖子一格，预览单独画；图和视频照旧一个个下载、导入，跟着这条帖子走
+（加进文件夹、加标签、删掉都一起）。只有字的帖子也能存。
+
+```rust
+let who = author(&p.name).handle(&p.handle).url(&p.profile).avatar(download(&p.avatar_url));
+let text = vec![
+    TextSpan::plain("今天拍的 "),
+    TextSpan::tag("#街拍", "https://example.com/tags/街拍"),
+    TextSpan::plain("\n"),
+    TextSpan::link("example.com/a…", "https://example.com/a-long-link"),
+];
+let post = web_post(who)
+    .url(&p.permalink)                                  // 这条帖子固定的网址，同一条再存认得出来
+    .site(tr("示例", "Example"))
+    .text(text)
+    .published(&p.created_at)                           // ISO 8601，带时区
+    .stat("reply", p.replies)
+    .stat("like", p.likes)
+    .media(web_media(&p.title, "jpg", MediaSource::File(download(&p.photo))));
+Ok(Resolved::Post(post))
+```
+
+- `author(名字)` 建作者：`.handle(账号)` 不带 @，`.url(主页)`，`.avatar(download(…))` 是头像，SOOTY 下载、缩小后存进帖子里。
+- 正文是一串 `TextSpan`，连起来就是整段字：`plain` 普通的字，`link(显示的字, 网址)` 链接，`mention(显示的字, 主页)` @ 了谁，`tag(显示的字, 话题页)` 话题。
+  显示的字照网页上的写（缩短过的链接就写缩短的），换行写 `\n`。最多 2000 段、加起来 10 万个字。网址要 http 或 https，不是的 SOOTY 去掉。
+- `.published(…)` 是 ISO 8601、带时区的时间（`2026-01-02T03:04:05Z`、`2026-01-02T11:04:05+08:00`），写不对的当不知道。
+- `.stat(键, 数)` 加一个数，最多 16 个。SOOTY 认 `reply`（回复、评论）、`repost`（转发）、`quote`（引用）、`like`（点赞）、`save`（收藏）、
+  `view`（看过、播放）、`share`（分享）、`coin`（投币）、`danmaku`（弹幕），别的不显示。
+- `.media(…)` 一个个加图和视频，写法和上面的 `web_media` 一样，不能用 `MediaSource::Page`。`.title(…)` 是标题（短帖子不写），
+  `.tag(…)` 是加在帖子上的标签，`.field(…)` 是插件的字段（存在帖子上）。
+- 引用的另一条帖子（带评论的转发这类）：`.quote(web_quote(网址, 作者).text(…).media(…))`，它的图和视频也一起存，和帖子的加起来最多 100 个。
+- 帖子的网址要是网站上这条帖子固定的地址（不带跟踪参数、不是短链接）：同一条帖子再存，SOOTY 照它认出存过了。
+
+#### 帖子上的「存」按钮（接口 0.23 起）
+
+清单里写上网页上的帖子长什么样，SOOTY 的浏览器扩展就在每条帖子上放一个「存」按钮，点了把那条帖子的网址交给你的 `resolve`。
+网站改版了只要更新插件里这几行，不用等扩展更新。
+
+```toml
+[[resolver.buttons]]
+pages = ["example.com/*"]                       # 在哪些网页上放，写法和 urls 一样
+post = "article.post"                           # 一条帖子的外框
+place = ".post-actions > .bookmark"             # 按钮放在帖子里这个元素的前面，和它同一层
+link = "a.permalink"                            # 可省略：帖子里指向这条帖子的链接，扩展取它的 href 当帖子的网址
+```
+
+- 三个都是 CSS 选择器，扩展只拿它们找元素，不当样式用：不能有花括号、分号和 `<`，最长 300 个字。最多 8 条，一条的 `pages` 最多 16 个。
+- 帖子里找不到 `place` 的不放按钮；`link` 不写的用网页本身的网址（一页只有一条帖子的网站）。按钮的颜色、大小跟着 `place` 那个元素走。
+- 点按钮时交来的 `page.url` 是那条帖子的网址；`page.html`、`globals` 只在帖子就是打开着的这一页时才有，别的时候自己去要。
 
 ## 宿主给的功能
 
@@ -1290,7 +1343,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.22.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.23.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1313,9 +1366,9 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.22，也照常加载 0.1 到 0.21 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.23，也照常加载 0.1 到 0.22 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 
 ## 打包发布
 
