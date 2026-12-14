@@ -21,7 +21,7 @@ my-plugin/
 | 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
-| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23） | 0.12 |
+| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24） | 0.12 |
 
 一个插件可以有好几种能力。不管哪种能力，都能用宿主给的功能：读素材文件、改素材、写字段、生成新文件、图上的区域、设置项、联网、本机 AI、本机推理，见「宿主给的功能」。
 
@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.23.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.24.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.23.x` 对应清单里的 `api = "0.23"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.24.x` 对应清单里的 `api = "0.24"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.23.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.23"
+api = "0.24"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.23"` |
+| `api` | 用的接口版本，比如 `"0.24"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
@@ -906,7 +906,7 @@ impl Plugin for MyReader {
 - 一行一个 `TextLine`：`text`、`score`（0–1）、`x`、`y`、`w`、`h`（占图宽、高的比例，原点在左上角）。从上到下、从左到右排好。
 - 认不出字返回空列表，不是错误。最多 2000 行，一行最多 1000 个字。
 
-### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19，帖子和「存」按钮 0.23）
+### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19，帖子和「存」按钮 0.23，长文 0.24）
 
 用户把网页的网址交给 SOOTY 时，对得上清单 `[resolver]` 的插件认出网页上的视频、图片，交回下载地址。下载、合成、导入都由宿主做，插件不碰文件。
 
@@ -1027,8 +1027,31 @@ Ok(Resolved::Post(post))
   `view`（看过、播放）、`share`（分享）、`coin`（投币）、`danmaku`（弹幕），别的不显示。
 - `.media(…)` 一个个加图和视频，写法和上面的 `web_media` 一样，不能用 `MediaSource::Page`。`.title(…)` 是标题（短帖子不写），
   `.tag(…)` 是加在帖子上的标签，`.field(…)` 是插件的字段（存在帖子上）。
-- 引用的另一条帖子（带评论的转发这类）：`.quote(web_quote(网址, 作者).text(…).media(…))`，它的图和视频也一起存，和帖子的加起来最多 100 个。
+- 引用的另一条帖子（带评论的转发这类）：`.quote(web_quote(网址, 作者).text(…).media(…))`，和帖子的图、视频加起来最多 100 个；它的图、视频不存成素材，SOOTY 只拿第一张（视频取封面）缩小放进帖子里。
 - 帖子的网址要是网站上这条帖子固定的地址（不带跟踪参数、不是短链接）：同一条帖子再存，SOOTY 照它认出存过了。
+
+#### 长文（接口 0.24 起）
+
+文章、长笔记这类有小标题、文中有图的，按段写：`.block(…)` 一段段加，SOOTY 照段排整篇（大标题、段落、引用、列表、文中的图）。
+
+```rust
+let post = web_post(who)
+    .url(&a.permalink)
+    .title(&a.title)
+    .media(web_media("封面", "jpg", MediaSource::File(download(&a.cover))))     // 第 0 个
+    .media(web_media("图 1", "png", MediaSource::File(download(&a.figure))))   // 第 1 个
+    .block(WebBlock::media(0, vec![]))                                        // 封面放在最前面
+    .block(web_block(BlockKind::Paragraph, vec![TextSpan::plain("开头一段，"), TextSpan::strong("要紧的"), TextSpan::plain("几个字加粗。")]))
+    .block(web_block(BlockKind::Heading, vec![TextSpan::plain("小标题")]))
+    .block(WebBlock::media(1, vec![TextSpan::plain("图下面的说明")]))
+    .block(web_block(BlockKind::Bullet, vec![TextSpan::plain("列表的一项")]))
+    .block(WebBlock::divider());
+```
+
+- 段的种类：`Paragraph` 普通的一段，`Heading`、`Subheading` 大小两级标题，`Quote` 引用，`Bullet`、`Numbered` 列表的一项（连着的带编号的几项从 1 数起），
+  `Code` 代码（空格、换行原样留着），`Media` 文中的图和视频，`Divider` 分隔线。每段的字和正文一样是一串 `TextSpan`，还能用 `strong`（加粗）、`emphasis`（斜体）。
+- 文中的图和视频先用 `.media(…)` 加进帖子，`WebBlock::media(第几个, 说明)` 写它放在哪；没放进哪一段的照旧存，只是不排在文中。
+- 最多 3000 段、字加起来 30 万个。写了段的帖子，`.text(…)` 只当摘要用（库里的卡片、详情面板上），不写 SOOTY 取开头几段。
 
 #### 帖子上的「存」按钮（接口 0.23 起）
 
@@ -1343,7 +1366,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.23.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.24.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1366,7 +1389,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.23，也照常加载 0.1 到 0.22 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.24，也照常加载 0.1 到 0.23 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 

@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.23）。
+//! SOOTY 插件 SDK（插件接口 0.24）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.23"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.24"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -48,7 +48,8 @@ pub use bindings::sooty::plugin::types::{
     TextureInfo, TextureRef, Topology, Wrap,
 };
 pub use bindings::sooty::plugin::web_types::{
-    Download, MediaSource, PageGlobal, Resolved, SpanKind, SplitStreams, TextSpan, WebAuthor, WebMedia, WebPage, WebPost, WebQuote, WebStat, WebVariant,
+    BlockKind, Download, MediaSource, PageGlobal, Resolved, SpanKind, SplitStreams, TextSpan, WebAuthor, WebBlock, WebMedia, WebPage, WebPost, WebQuote, WebStat,
+    WebVariant,
 };
 /// 本机推理的模型句柄（[`load_model`] 拿）。叫 OnnxModel 是为了和 3D 模型的 [`Model`] 分开
 pub use bindings::sooty::plugin::host::Model as OnnxModel;
@@ -1120,6 +1121,32 @@ impl TextSpan {
     pub fn tag(text: impl Into<String>, url: impl Into<String>) -> TextSpan {
         TextSpan { kind: SpanKind::Tag, text: text.into(), link: url.into() }
     }
+    /// 加粗的字（接口 0.24 起）
+    pub fn strong(text: impl Into<String>) -> TextSpan {
+        TextSpan { kind: SpanKind::Strong, text: text.into(), link: String::new() }
+    }
+    /// 斜体的字（接口 0.24 起）
+    pub fn emphasis(text: impl Into<String>) -> TextSpan {
+        TextSpan { kind: SpanKind::Emphasis, text: text.into(), link: String::new() }
+    }
+}
+
+/// 长文（文章）的一段（接口 0.24 起），加进 [`WebPost::block`]：`web_block(BlockKind::Heading, vec![TextSpan::plain("标题")])`。
+/// 图、视频用 [`WebBlock::media`]，分隔线用 [`WebBlock::divider`]
+pub fn web_block(kind: BlockKind, text: Vec<TextSpan>) -> WebBlock {
+    WebBlock { kind, text, media: 0 }
+}
+
+impl WebBlock {
+    /// 文中的一张图、一个视频：`index` 是它在帖子的 media 里是第几个（从 0 数起，先用 [`WebPost::media`] 加进去），
+    /// `caption` 是图下面的说明，没有写空的
+    pub fn media(index: u32, caption: Vec<TextSpan>) -> WebBlock {
+        WebBlock { kind: BlockKind::Media, text: caption, media: index }
+    }
+    /// 分隔线
+    pub fn divider() -> WebBlock {
+        WebBlock { kind: BlockKind::Divider, text: vec![], media: 0 }
+    }
 }
 
 /// 一条帖子（接口 0.23 起），交回 [`Resolved::Post`]：`web_post(author("名字")).url(网址).text(正文).media(图)`。
@@ -1131,6 +1158,7 @@ pub fn web_post(author: WebAuthor) -> WebPost {
         author,
         title: String::new(),
         text: vec![],
+        blocks: vec![],
         published: String::new(),
         stats: vec![],
         media: vec![],
@@ -1159,6 +1187,12 @@ impl WebPost {
     /// 正文，一段段（[`TextSpan`]）按顺序
     pub fn text(mut self, spans: Vec<TextSpan>) -> Self {
         self.text = spans;
+        self
+    }
+    /// 长文（文章）的一段（接口 0.24 起，[`web_block`]），按文章里的顺序一段段加。加了的 SOOTY 照段排整篇，
+    /// [`WebPost::text`] 只当摘要用，不写 SOOTY 取开头几段
+    pub fn block(mut self, b: WebBlock) -> Self {
+        self.blocks.push(b);
         self
     }
     /// 发的时间：ISO 8601，带时区（`2026-01-02T03:04:05Z`）
