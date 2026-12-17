@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.24）。
+//! SOOTY 插件 SDK（插件接口 0.25）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.24"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.25"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -494,6 +494,23 @@ pub fn setting(id: &str) -> Option<String> {
 /// 右边那一栏参数现在的值（用户没动过的是默认值），数字、开关、颜色用 [`studio::arg_f32`] 这几个读方便
 pub fn arg(id: &str) -> Option<String> {
     bindings::sooty::plugin::host::arg(id)
+}
+
+/// 记一小段字（接口 0.25 起）：同一个插件的几次调用之间共用（实例可能有好几个、随时换新的，全局变量存不住），
+/// 比如网站给的临时令牌。只在内存里，关掉 SOOTY、插件更新、停用都会忘；`seconds` 秒以后过期（最多 1 天）。
+/// 键最长 64 字节、值最长 4096 字节，长了返回错误；一个插件最多记 64 条，再记忘掉最早记的
+pub fn remember(key: &str, value: &str, seconds: u32) -> Result<(), String> {
+    bindings::sooty::plugin::host::remember(key, value, seconds)
+}
+
+/// 记过的那段字（接口 0.25 起，见 [`remember`]）。没记过、过期了、忘了的是 None
+pub fn recall(key: &str) -> Option<String> {
+    bindings::sooty::plugin::host::recall(key)
+}
+
+/// 忘掉记过的那段字（接口 0.25 起，见 [`remember`]），比如网站说令牌不对了
+pub fn forget(key: &str) {
+    let _ = remember(key, "", 0);
 }
 
 /// 发 HTTP 请求。清单里要有 `[network]`，用户允许后才能用
@@ -1010,7 +1027,7 @@ impl CommandResult {
 /// `name` 不带扩展名，`ext` 是存成的格式（小写、不带点）。画面、声音分开的用 [`MediaSource::Split`]，`ext` 写 mp4；
 /// 页上列着、勾上了再认的别的几集用 [`MediaSource::Page`]（接口 0.16 起），`ext` 写空的
 pub fn web_media(name: impl Into<String>, ext: impl Into<String>, source: MediaSource) -> WebMedia {
-    WebMedia { name: name.into(), ext: ext.into(), source, url: String::new(), tags: vec![], annotation: String::new(), extra: vec![], cover: None, variants: vec![] }
+    WebMedia { name: name.into(), ext: ext.into(), source, url: String::new(), tags: vec![], annotation: String::new(), extra: vec![], cover: None, variants: vec![], draft: None }
 }
 
 impl WebMedia {
@@ -1044,6 +1061,12 @@ impl WebMedia {
     /// `ext`、`source` 和 [`web_media`] 里的写法一样。第一种要和 [`web_media`] 给的那个一样（默认存它），只有一种的不用加
     pub fn variant(mut self, label: impl Into<String>, ext: impl Into<String>, source: MediaSource) -> Self {
         self.variants.push(WebVariant { label: label.into(), ext: ext.into(), source });
+        self
+    }
+    /// 先存的小份（接口 0.25 起）：同一张图的小尺寸、同一个视频清晰度最低的那一档，一个完整的文件，格式和 `ext` 一样、宽高比例和原来的一样。
+    /// SOOTY 先下它存进素材库、马上能看，再在后台下原来的那份原地换上去。比例不一样、和原来差不多大的别给
+    pub fn draft(mut self, d: Download) -> Self {
+        self.draft = Some(d);
         self
     }
 }

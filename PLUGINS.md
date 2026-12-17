@@ -21,7 +21,7 @@ my-plugin/
 | 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
-| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24） | 0.12 |
+| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24；先存小份，0.25） | 0.12 |
 
 一个插件可以有好几种能力。不管哪种能力，都能用宿主给的功能：读素材文件、改素材、写字段、生成新文件、图上的区域、设置项、联网、本机 AI、本机推理，见「宿主给的功能」。
 
@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.24.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.25.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.24.x` 对应清单里的 `api = "0.24"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.25.x` 对应清单里的 `api = "0.25"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.24.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.24"
+api = "0.25"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.24"` |
+| `api` | 用的接口版本，比如 `"0.25"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
@@ -927,7 +927,7 @@ impl Plugin for MyReader {
 - 一行一个 `TextLine`：`text`、`score`（0–1）、`x`、`y`、`w`、`h`（占图宽、高的比例，原点在左上角）。从上到下、从左到右排好。
 - 认不出字返回空列表，不是错误。最多 2000 行，一行最多 1000 个字。
 
-### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19，帖子和「存」按钮 0.23，长文 0.24）
+### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19，帖子和「存」按钮 0.23，长文 0.24，先存小份 0.25）
 
 用户把网页的网址交给 SOOTY 时，对得上清单 `[resolver]` 的插件认出网页上的视频、图片，交回下载地址。下载、合成、导入都由宿主做，插件不碰文件。
 
@@ -1073,6 +1073,21 @@ let post = web_post(who)
   `Code` 代码（空格、换行原样留着），`Media` 文中的图和视频，`Divider` 分隔线。每段的字和正文一样是一串 `TextSpan`，还能用 `strong`（加粗）、`emphasis`（斜体）。
 - 文中的图和视频先用 `.media(…)` 加进帖子，`WebBlock::media(第几个, 说明)` 写它放在哪；没放进哪一段的照旧存，只是不排在文中。
 - 最多 3000 段、字加起来 30 万个。写了段的帖子，`.text(…)` 只当摘要用（库里的卡片、详情面板上），不写 SOOTY 取开头几段。
+
+#### 先存小份（接口 0.25 起）
+
+原图、原视频大，一张张下完再存，用户点了要等好几秒。网站上同一张图有小尺寸的、同一个视频有低清晰度的，就另给一份小的：
+
+```rust
+web_media(&title, "jpg", MediaSource::File(download(&photo.original)))
+    .draft(download(&photo.small))                 // 同一张图，长边几百像素
+```
+
+- 宿主先下小份存进素材库，用户马上能看到；再在后台下原来那份，原地换上去：还是同一个素材，标签、文件夹、放在帖子里的位置都不变，格子不跳。
+- 小份要是一个完整的文件，格式和 `web_media` 写的一样，宽高比例和原来的一样（宿主拿它先占好位置）。比例不一样的、和原来差不多大的不要给。
+- 视频给清晰度最低的那一档就行，图片给长边几百像素的（够做缩略图）。
+- 后台没下下来的先留着小份，用户能重下：宿主拿素材的网页再交给你的 `resolve` 认一次（`page.html` 是 `None`），照第几个素材取原来的那份。所以同一页再认，素材的顺序要一样。
+- 用户在存之前挑了别的清晰度（`.variant(…)`）的不用小份；`MediaSource::Page` 的不能给。
 
 #### 帖子上的「存」按钮（接口 0.23 起）
 
@@ -1269,6 +1284,27 @@ if !res.ok() {
 - 外网要用 https，本机地址（localhost、127.0.0.1）可以用 http。
 - 单个响应最多 64 MB，单个请求 60 秒超时。还有 `http_get` 和 `http_fetch(HttpRequest { method, url, headers, body })`。
 
+### 记一小段字（接口 0.25）
+
+网站给的临时令牌这类，每次调用都去要一遍很慢；放在全局变量里也存不住（宿主同时开好几个实例、闲了就丢）。交给宿主记着：
+
+```rust
+let token = match recall("token") {
+    Some(t) => t,
+    None => {
+        let t = ask_for_token()?;
+        remember("token", &t, 3 * 3600)?;          // 记 3 小时
+        t
+    }
+};
+// 网站说令牌不对了：忘掉、重要一个
+forget("token");
+```
+
+- 同一个插件的所有实例共用，别的插件看不到。只在内存里：关掉 SOOTY、插件更新、停用都会忘，要留下来的数据写进素材的 `extra`。
+- 过了给的秒数就忘（最多 1 天）。键最长 64 字节，值最长 4096 字节；一个插件最多记 64 条，再记忘掉最早记的。
+- 用户的密钥这类填在设置里（`[[settings]]`），别存在这里。
+
 ### 本机 AI（接口 0.6）
 
 用 SOOTY「AI 搜索」的模型给素材打分，在用户电脑上算，不联网，清单里不用写什么：
@@ -1386,7 +1422,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 | 崩溃 | 只影响这一次调用。插件按 panic=abort 编译，一处 panic 这次调用就整个失败，读文件的代码不要 panic |
 | 日志 | `info("…")`、`warn("…")`、`log(LogLevel::Debug, "…")` 写到 SOOTY 的日志里 |
 
-宿主会同时开好几个实例，实例闲置一会儿就丢掉，所以全局变量只能当缓存。要留下来的数据写进素材的 `extra`。
+宿主会同时开好几个实例，实例闲置一会儿就丢掉，所以全局变量只能当缓存。几次调用之间要共用的一小段字（临时令牌这类）用 `remember`、`recall`（接口 0.25，见「记一小段字」），要留下来的数据写进素材的 `extra`。
 
 ## 编译设置
 
@@ -1399,7 +1435,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.24.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.25.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1422,7 +1458,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.24，也照常加载 0.1 到 0.23 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.25，也照常加载 0.1 到 0.24 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 
