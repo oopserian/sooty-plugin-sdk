@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.25）。
+//! SOOTY 插件 SDK（插件接口 0.26）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.25"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.26"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -207,6 +207,16 @@ pub trait Plugin {
         Ok(Resolved::Pass)
     }
 
+    /// 能力 `[resolver]`（接口 0.26 起）：用户点了清单 `[[resolver.buttons]]` 放的「存」按钮时，先看一眼这条帖子。`page.url` 是帖子的网址，
+    /// `page.html` 是按钮所在的这条帖子在网页上的 HTML（只这一条，不是整页）。不能联网，从 HTML 里读出看得到的（作者、正文、发的时间、
+    /// 图的地址和宽高……）交回 [`web_post`]，读不全没关系：SOOTY 马上存一条帖子，图先照宽高（[`WebMedia::size`]）占好位置，
+    /// 接着照常调 [`Plugin::resolve`] 补全，补全的为准。同一张图两次交回的下载地址要一样（查询串可以不同）；
+    /// 视频这时多半拿不到地址，`source` 写 `MediaSource::Page(帖子的网址)`、[`WebMedia::cover`] 写网页上的封面，SOOTY 照第几个对上。
+    /// 读不出来返回 `Ok(None)`，SOOTY 照常调 `resolve`。最多 2 秒
+    fn glance(_page: WebPage) -> Result<Option<WebPost>, String> {
+        Ok(None)
+    }
+
     /// 工作台（接口 0.13 起，清单 `[[commands]]` 里写了 `studio = true` 的命令）：打开工作台时、交来的素材变了时调用，
     /// 给右边那一栏的参数、时间轴和导出尺寸（见 [`studio`]）。`pieces` 是用户排的顺序。最多 15 秒
     fn studio_setup(command: &str, _pieces: Vec<studio::Piece>) -> Result<studio::Setup, String> {
@@ -366,6 +376,9 @@ macro_rules! register_plugin {
                 }
                 fn resolve(page: $crate::WebPage) -> ::core::result::Result<$crate::Resolved, ::std::string::String> {
                     <$t as $crate::Plugin>::resolve(page)
+                }
+                fn glance(page: $crate::WebPage) -> ::core::result::Result<::core::option::Option<$crate::WebPost>, ::std::string::String> {
+                    <$t as $crate::Plugin>::glance(page)
                 }
                 fn studio_setup(
                     command: ::std::string::String,
@@ -1027,7 +1040,20 @@ impl CommandResult {
 /// `name` 不带扩展名，`ext` 是存成的格式（小写、不带点）。画面、声音分开的用 [`MediaSource::Split`]，`ext` 写 mp4；
 /// 页上列着、勾上了再认的别的几集用 [`MediaSource::Page`]（接口 0.16 起），`ext` 写空的
 pub fn web_media(name: impl Into<String>, ext: impl Into<String>, source: MediaSource) -> WebMedia {
-    WebMedia { name: name.into(), ext: ext.into(), source, url: String::new(), tags: vec![], annotation: String::new(), extra: vec![], cover: None, variants: vec![], draft: None }
+    WebMedia {
+        name: name.into(),
+        ext: ext.into(),
+        source,
+        url: String::new(),
+        tags: vec![],
+        annotation: String::new(),
+        extra: vec![],
+        cover: None,
+        variants: vec![],
+        draft: None,
+        width: 0,
+        height: 0,
+    }
 }
 
 impl WebMedia {
@@ -1067,6 +1093,11 @@ impl WebMedia {
     /// SOOTY 先下它存进素材库、马上能看，再在后台下原来的那份原地换上去。比例不一样、和原来差不多大的别给
     pub fn draft(mut self, d: Download) -> Self {
         self.draft = Some(d);
+        self
+    }
+    /// 原来那份多宽多高（像素，接口 0.26 起）。还没下下来时 SOOTY 照它的比例先占好位置，[`Plugin::glance`] 交回的图、视频最好都写上
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        (self.width, self.height) = (width, height);
         self
     }
 }

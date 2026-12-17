@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.25。
+/// SOOTY 插件接口 0.26。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.24 的插件照常能加载（旧接口在 v0.1/ 到 v0.24/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.25 的插件照常能加载（旧接口在 v0.1/ 到 v0.25/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -54,7 +54,9 @@
 /// 宿主照段排整篇；正文里的字能加粗、斜体（span-kind 的 strong、emphasis）。
 /// 0.25 多了先存的小份（web-media 的 draft）：插件另给一份小得多的同一张图、同一个视频，宿主先存它、马上能看，
 /// 再在后台下原来的那份原地换上去；还有宿主替插件记一小段字（remember、recall），几次调用之间共用（比如网站给的临时令牌）。
-package sooty:plugin@0.25.0;
+/// 0.26 多了先看一眼（glance）：用户点了帖子上的「存」按钮，插件先不联网、从这条帖子在网页上的 HTML 里读出看得到的，
+/// 宿主马上存一条帖子，图先照宽高（web-media 的 width、height）占好位置，再照常调 resolve 补全。
+package sooty:plugin@0.26.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -804,6 +806,9 @@ interface web-types {
         /// 后台没下下来的先留着小份，用户能重下（宿主拿素材的网页再交给本插件认一次）。用户挑了别的清晰度（variants）的不用它，
         /// source 是 page 的不用。没有、和 source 差不多大的不写
         draft: option<download>,
+        /// 原来那份多宽多高（像素，接口 0.26 起），不知道写 0。还没下下来时宿主照它的比例先占好位置（glance 交回的帖子用得上）
+        width: u32,
+        height: u32,
     }
 
     variant resolved {
@@ -1656,7 +1661,7 @@ world plugin {
     import host;
     use types.{asset, asset-patch, image, thumbnail, command-result, size-estimate, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line, frame-options};
     use host.{file};
-    use web-types.{web-page, resolved};
+    use web-types.{web-page, resolved, web-post};
     use studio.{piece, frame, setup, scene};
 
     /// 加载后调用一次
@@ -1755,6 +1760,15 @@ world plugin {
     /// page 的 url 是那条帖子的网址；html、globals 只在帖子就是打开着的这一页时才有。
     /// 可以联网（http-fetch）。最多 60 秒
     export resolve: func(page: web-page) -> result<resolved, string>;
+
+    /// 能力 resolver（接口 0.26 起）：用户点了清单 [[resolver.buttons]] 放的「存」按钮时，先看一眼这条帖子：page 的 url 是那条帖子的网址，
+    /// html 是按钮所在的这条帖子在网页上的 HTML（只这一条，不是整页），globals 是空的。不联网，从 html 里读出看得到的
+    /// （作者和头像的地址、正文、发的时间、几个数、图的地址和宽高……），读不全没关系。宿主拿它马上存一条帖子，
+    /// 图、视频先照宽高（width、height）占好位置，图照地址下（有 draft 的先下 draft），接着照常调 resolve 补全
+    /// （看不全的正文、视频、引用的那条这些），补全的结果为准。同一张图两次交回的下载地址要一样（查询串可以不同），宿主照它对上；
+    /// 视频这时多半还拿不到地址：source 写 page（这条帖子的网址），cover 写网页上的封面，宿主照第几个和 resolve 交回的对上。
+    /// 读不出来、不是帖子返回 none，宿主照常调 resolve。不能联网（http-fetch 返回错误），最多 2 秒
+    export glance: func(page: web-page) -> result<option<web-post>, string>;
 
     /// 能力 commands（接口 0.13 起）：清单里写了 studio = true 的命令打开工作台时、交来的素材变了（加了、去掉了、换了顺序）时调用，
     /// 给右边那一栏的参数、时间轴和导出尺寸。哪些选项能选、推荐什么颜色可以跟着素材变。最多 15 秒
