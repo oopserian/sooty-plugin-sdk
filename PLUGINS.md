@@ -21,7 +21,7 @@ my-plugin/
 | 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
-| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24；先存小份，0.25；点了「存」先看一眼，0.26） | 0.12 |
+| 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24；先存小份，0.25；点了「存」先看一眼，0.26；会动的照片，0.27） | 0.12 |
 
 一个插件可以有好几种能力。不管哪种能力，都能用宿主给的功能：读素材文件、改素材、写字段、生成新文件、图上的区域、设置项、联网、本机 AI、本机推理，见「宿主给的功能」。
 
@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.26.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.27.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.26.x` 对应清单里的 `api = "0.26"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.27.x` 对应清单里的 `api = "0.27"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.26.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.26"
+api = "0.27"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.26"` |
+| `api` | 用的接口版本，比如 `"0.27"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
@@ -927,7 +927,7 @@ impl Plugin for MyReader {
 - 一行一个 `TextLine`：`text`、`score`（0–1）、`x`、`y`、`w`、`h`（占图宽、高的比例，原点在左上角）。从上到下、从左到右排好。
 - 认不出字返回空列表，不是错误。最多 2000 行，一行最多 1000 个字。
 
-### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19，帖子和「存」按钮 0.23，长文 0.24，先存小份 0.25，先看一眼 0.26）
+### 认网址（接口 0.12，小图和清晰度 0.14，挑中了再认 0.16，网页变量和「在浏览器里存」0.19，帖子和「存」按钮 0.23，长文 0.24，先存小份 0.25，先看一眼 0.26，会动的照片 0.27）
 
 用户把网页的网址交给 SOOTY 时，对得上清单 `[resolver]` 的插件认出网页上的视频、图片，交回下载地址。下载、合成、导入都由宿主做，插件不碰文件。
 
@@ -1139,6 +1139,21 @@ fn glance(page: WebPage) -> Result<Option<WebPost>, String> {
 - 图照 `.size(宽, 高)`（原来那份的像素，不知道写 0）先占好位置，接着照地址下（有 `.draft(…)` 的先下小份）。
   同一张图 `glance` 和 `resolve` 交回的下载地址要一样（查询串可以不同），SOOTY 照它对上，下过的不再下。
 - 视频这时多半拿不到地址：`source` 写 `MediaSource::Page(帖子的网址)`，`.cover(…)` 写网页上的封面，SOOTY 先放封面，照第几个视频和 `resolve` 交回的对上。
+- 会动的照片的那段视频（`.live(…)`，见下一节）这里不用给，给了也不下。
+
+#### 会动的照片（接口 0.27 起）
+
+网页上的一张图是实况照片、动态照片这类一张图带一小段视频的，在图上另给那段视频：
+
+```rust
+web_media(&title, "jpg", MediaSource::File(download(&photo.original)))
+    .live(download(&photo.motion))                 // 那一小段视频，mp4 或 mov
+```
+
+- SOOTY 把图和这段视频存成一个素材：图还是这个素材（缩略图、宽高、查重都照图），视频跟着它。
+- 只有图片（`ext` 是 jpg、png、webp、heic、avif 这些）能给，视频和别的格式给了也不用。和 `.draft(…)` 一起给没关系，换上原图以后视频还跟着。
+- 视频下不下来、不是视频、太长（超过 30 秒）、太大的 SOOTY 不要，图照样存。
+- 同一张图存过、那时还没有这段视频的，再存一次 SOOTY 会补上（帖子也一样：存过的帖子再点「存」，补上它的图缺的视频）。
 
 ## 宿主给的功能
 
@@ -1469,7 +1484,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.26.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.27.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1492,7 +1507,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.26，也照常加载 0.1 到 0.25 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.27，也照常加载 0.1 到 0.26 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 

@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.26）。
+//! SOOTY 插件 SDK（插件接口 0.27）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.26"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.27"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -1053,6 +1053,7 @@ pub fn web_media(name: impl Into<String>, ext: impl Into<String>, source: MediaS
         draft: None,
         width: 0,
         height: 0,
+        live: None,
     }
 }
 
@@ -1098,6 +1099,12 @@ impl WebMedia {
     /// 原来那份多宽多高（像素，接口 0.26 起）。还没下下来时 SOOTY 照它的比例先占好位置，[`Plugin::glance`] 交回的图、视频最好都写上
     pub fn size(mut self, width: u32, height: u32) -> Self {
         (self.width, self.height) = (width, height);
+        self
+    }
+    /// 会动的那段（接口 0.27 起）：这张图是实况照片、动态照片这类一张图带一小段视频的，给那段视频（mp4 或 mov，一般几秒）。
+    /// SOOTY 把图和它存成一个素材。只有图片能写；[`Plugin::glance`] 里不用给，补全时照 [`Plugin::resolve`] 交回的下
+    pub fn live(mut self, d: Download) -> Self {
+        self.live = Some(d);
         self
     }
 }
