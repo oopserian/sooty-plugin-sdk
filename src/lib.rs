@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.27）。
+//! SOOTY 插件 SDK（插件接口 0.28）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.27"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.28"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -187,6 +187,14 @@ pub trait Plugin {
     /// 宿主一次最多要 1024 段（字符表一格一段），同一个文件会连着要：解析好的字体留在 `thread_local!` 里，用 [`fingerprint`] 认出来。最多 15 秒
     fn render_text(_file: &File, _ext: &str, _runs: Vec<TextRun>) -> Result<Vec<TextImage>, String> {
         Err(tr("这个插件不预览字体", "This plugin doesn't preview fonts").into())
+    }
+
+    /// 能力 `[preview]`（接口 0.28 起）：用户点了「安装」，把这个字体文件转成能装进系统的字体文件，交回整个文件的内容：
+    /// TrueType（`.ttf`）、OpenType（`.otf`）或者字体集（`.ttc`），里面的字体和 [`Preview::Font`] 给的一款款对得上。
+    /// 文件本来就是这几种的，宿主直接装原文件、不调它，所以只有别的格式（WOFF、WOFF2，或者插件自己认的格式）要写。
+    /// 最多 256 MB、2 分钟
+    fn font_file(_file: &File, _ext: &str) -> Result<Vec<u8>, String> {
+        Err(tr("这个插件不能把字体装到电脑上", "This plugin can't install fonts").into())
     }
 
     /// 能力 `[text-reader]`（接口 0.7 起）：认这个素材的图里的字，一行一个，从上到下、从左到右排好；认不出字返回空的。
@@ -360,6 +368,9 @@ macro_rules! register_plugin {
                     runs: ::std::vec::Vec<$crate::TextRun>,
                 ) -> ::core::result::Result<::std::vec::Vec<$crate::TextImage>, ::std::string::String> {
                     <$t as $crate::Plugin>::render_text(file, &ext, runs)
+                }
+                fn font_file(file: &$crate::File, ext: ::std::string::String) -> ::core::result::Result<::std::vec::Vec<u8>, ::std::string::String> {
+                    <$t as $crate::Plugin>::font_file(file, &ext)
                 }
                 fn read_text(
                     asset: $crate::Asset,

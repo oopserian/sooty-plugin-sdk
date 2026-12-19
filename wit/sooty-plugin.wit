@@ -1,11 +1,11 @@
-/// SOOTY 插件接口 0.27。
+/// SOOTY 插件接口 0.28。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
 /// 另外可以生成新文件，由宿主作为新素材导入（导出命令生成的存到用户选的文件夹）。联网要在清单里列出域名，并且用户在设置里同意过。
 /// 内存和运行时间都有上限，插件崩溃不会影响 SOOTY。
 ///
-/// 版本规则：只加不改。0.1 到 0.26 的插件照常能加载（旧接口在 v0.1/ 到 v0.26/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+/// 版本规则：只加不改。0.1 到 0.27 的插件照常能加载（旧接口在 v0.1/ 到 v0.27/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
 /// 删字段或改语义时升主版本号。
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
 /// 0.5 多了自定义预览（open-preview、render-page）：插件给分页文档的数据，宿主画预览和缩略图；
@@ -58,7 +58,9 @@
 /// 宿主马上存一条帖子，图先照宽高（web-media 的 width、height）占好位置，再照常调 resolve 补全。
 /// 0.27 多了会动的照片（web-media 的 live）：网页上的一张图是实况照片、动态照片这类一张图带一小段视频的，
 /// 插件另给那段视频的地址，宿主把图和它存成一个素材。
-package sooty:plugin@0.27.0;
+/// 0.28 多了能装的字体文件（font-file）：字体预览的插件把文件转成系统认得的 TrueType、OpenType，
+/// 用户点了「安装」，宿主把它装到这台电脑上，别的软件也能用。
+package sooty:plugin@0.28.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -1750,6 +1752,12 @@ world plugin {
     /// 一次最多 1024 段。同一个文件会连着要，解析好的字体可以留在实例里，
     /// 用文件指纹认出来。最多 15 秒
     export render-text: func(file: borrow<file>, ext: string, runs: list<text-run>) -> result<list<text-image>, string>;
+
+    /// 能力 preview（接口 0.28 起）：把一个字体文件（open-preview 给的是 font）转成能装进系统的字体文件，交回整个文件的内容：
+    /// TrueType（.ttf）、OpenType（.otf）或者字体集（.ttc），里面的一款款字体和 open-preview 给的对得上。
+    /// 用户点了「安装」才调。文件本来就是 TrueType、OpenType、字体集的，宿主直接装原文件，不调它，所以只有别的格式
+    /// （网页字体 WOFF、WOFF2，或者插件自己认的格式）要写。最多 256 MB
+    export font-file: func(file: borrow<file>, ext: string) -> result<list<u8>, string>;
 
     /// 能力 text-reader（接口 0.7 起）：认这个素材的图里的字，一行一个，从上到下、从左到右排好；认不出字返回空的列表。
     /// SOOTY 的「认图里的文字」用这个插件时，后台把清单 [text-reader] 声明的格式的图一张张交给它，结果存进素材，`文字:` 能搜到。

@@ -18,7 +18,7 @@ my-plugin/
 | 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」，换掉原文件（0.10），打开工作台把几张素材排成一张（0.13，`studio_setup`、`compose`） | 0.1 |
 | 后台分析 | `[analyzer]` | `analyze` | SOOTY 空闲时把素材一个个交过来 | 0.3 |
 | 详情面板 | `[[panels]]` | `render_panel` | 详情面板显示这块时，插件给数据，宿主来画 | 0.3 |
-| 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画 | 0.5 起，见「预览」 |
+| 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画（字体还能交一份装进系统的，0.28） | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
 | 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24；先存小份，0.25；点了「存」先看一眼，0.26；会动的照片，0.27） | 0.12 |
@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.27.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.28.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.27.x` 对应清单里的 `api = "0.27"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.28.x` 对应清单里的 `api = "0.28"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.27.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.27"
+api = "0.28"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.27"` |
+| `api` | 用的接口版本，比如 `"0.28"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
@@ -628,7 +628,7 @@ extensions = ["pdf"]
 | `Preview::Sheets` | 表格 | `read_cells` | 0.6 |
 | `Preview::Model` | 3D 模型 | `read_meshes`、`read_texture` | 0.6 |
 | `Preview::Image` | 宿主不会解的图片，或者矢量图 | `render_image` | 0.6 |
-| `Preview::Font` | 字体 | `render_text` | 0.6 |
+| `Preview::Font` | 字体 | `render_text`（装到电脑上再加 `font_file`，0.28） | 0.6 |
 | `Preview::Pass` | 这个文件不归你管：宿主问下一个插件，都不管就照常处理 | | 0.5 |
 
 几种都一样的：
@@ -873,6 +873,23 @@ fn render_text(file: &File, _ext: &str, runs: Vec<TextRun>) -> Result<Vec<TextIm
 - `TextImage` 是透明底的 RGBA 和排版框：框宽是最宽的一行，框高是行数乘行高，`baseline` 是第一行的基线离框顶多远，框的左上角在图里的 `(x, y)`。伸出框的笔画也画进图里。`missing` 是画成缺字符号的字有几个。
 - `coverage` 是能显示的字的范围。`sample` 至少一段，`specimen` 是缩略图上的几个字（中文字体写「永」这类）。
 - `features` 只列用户能开关的，排版离不开的不用列。
+
+#### 装到电脑上（接口 0.28）
+
+用户在 SOOTY 里点字体的「安装」，SOOTY 把它装进这台电脑（只装给当前用户，不用管理员密码），别的软件马上能用。
+文件本来就是 TrueType、OpenType、字体集（`ttf`、`otf`、`ttc`、`otc`）的，SOOTY 直接装原文件，插件什么都不用写。
+别的格式要实现 `font_file`，交回转好的整个文件：
+
+```rust
+// WOFF2 这类网页字体：解压成普通的 TrueType / OpenType
+fn font_file(file: &File, _ext: &str) -> Result<Vec<u8>, String> {
+    decompress(&read_all(file)?)
+}
+```
+
+- 交回的要是 TrueType、OpenType 或字体集，里面的字体和 `open_preview` 给的一款款对得上；不是的 SOOTY 不装。最多 256 MB、2 分钟。
+- 装没装、装的是不是旧版，SOOTY 照字段里的 PostScript 名和版本比（清单里字段的 `role`，见「字段」），所以要能装的字体插件，后台分析要写这两个字段。
+
 
 ### 标签建议（接口 0.6）
 
@@ -1238,6 +1255,23 @@ name = "作者"
 avatar = true           # 值是作者名字：筛选里在名字前面画作者的头像，头像取自存下的帖子（只对 text）
 ```
 
+有几个字段 SOOTY 要拿来做事，用 `role` 标出来（都是 text）：
+
+```toml
+[[fields]]
+id = "postscript"
+name = "PostScript 名"
+role = "font-names"     # 字体文件里每款字体的 PostScript 名，逗号隔开：认这台电脑上装没装
+```
+
+| `role` | 值 | SOOTY 拿它做什么 |
+| --- | --- | --- |
+| `font-names` | 字体文件里每款字体的 PostScript 名，逗号隔开 | 字体的「安装」按钮、`有:已安装` 认这台电脑上装没装 |
+| `font-version` | 字体的版本，字体里写的原样（`Version 2.003`） | 电脑上装着旧版时按钮是「更新」，装着新版时不覆盖 |
+| `font-license` | 许可的原文 | 指着「非商用」小签时显示 |
+| `font-personal` | 许可写着只能个人用、不能商用时写上（随便写什么），能商用的留空 | 「安装」旁边标「非商用」，不拦着装 |
+| `fonts-used` | 设计稿（PSD 这类）用到的字体的 PostScript 名，逗号隔开 | 详情面板里标出这台电脑上有没有、素材库里有的能直接装；打开设计稿前把素材库里有的装上 |
+
 ```rust
 patch(&a.id).field("iso", 1600).field("taken", "2024-05-01 10:22:33").field_geo("gps", 30.2741, 120.1551)
 ```
@@ -1254,7 +1288,7 @@ patch(&a.id).field("iso", 1600).field("taken", "2024-05-01 10:22:33").field_geo(
 - 值写得不对也照存，按文字还能搜到。
 - 别的插件能用 `a.field("插件 id:字段 id")` 读到。停用插件后值还在。
 - 几个插件的字段名字一样、类型也一样时（比如两个都叫 BPM 的数字），筛选里并成一项，哪个对上都算，和搜索「BPM:120」一样。
-- `rare`、`avatar` 不用升接口版本，不认得的 SOOTY 跳过它们。
+- `rare`、`avatar`、`role` 不用升接口版本，不认得的 SOOTY 跳过它们。
 
 ### 生成新文件
 
@@ -1488,7 +1522,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.27.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.28.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1511,7 +1545,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.27，也照常加载 0.1 到 0.26 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.28，也照常加载 0.1 到 0.27 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 
