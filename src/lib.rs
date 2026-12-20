@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 0.28）。
+//! SOOTY 插件 SDK（插件接口 0.29）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.28"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "0.29"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -42,7 +42,8 @@ pub mod bindings {
 }
 
 pub use bindings::sooty::plugin::types::{
-    Align, AlphaMode, Animation, AssetSuggestions, Cell, CellKind, CellRange, CellStyle, Chart, ColorSwap, FontAxis, FontFace, FontFeature, FontInstance,
+    Align, AlphaMode, Animation, AssetSuggestions, Book, BookAlign, BookBlock, BookBlockKind, BookChapter, BookImage, BookLink, BookPlace, BookSpan, BookStyle,
+    BookTableRow, BookTocEntry, Cell, CellKind, CellRange, CellStyle, Chart, ColorSwap, FontAxis, FontFace, FontFeature, FontInstance,
     FrameOptions, HttpRequest, HttpResponse, Image, ImageArea, ImageInfo, Instance, LogLevel, Material, Mesh, MeshInfo, Model, NewFile, Page, Preview, Region, ReplacedFile,
     Series, Sheet, SimilarAsset, SizeEstimate, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
     TextureInfo, TextureRef, Topology, Wrap,
@@ -111,7 +112,10 @@ pub trait Plugin {
     /// 字体（接口 0.6 起）返回文件里有哪几款字体（[`Preview::Font`]，用 [`font_face`] 构造），宿主再用
     /// [`render_text`](Plugin::render_text) 要画好的字；
     /// 长页（接口 0.9 起，存下来的网页这类）返回一张很长的图从上到下切成的段（[`Preview::LongPage`]，每段用 [`page`] 建，宽都一样），
-    /// 宿主再用 [`render_segment`](Plugin::render_segment) 按段要图。这个文件不归你管就返回 [`Preview::Pass`]。最多 15 秒
+    /// 宿主再用 [`render_segment`](Plugin::render_segment) 按段要图；
+    /// 书（接口 0.29 起，EPUB 这类）返回书名、目录、有几章和插图（[`Preview::Book`]，用 [`book`] 建），宿主再用
+    /// [`read_chapter`](Plugin::read_chapter) 按章要段落、自己排版，用 [`read_book_image`](Plugin::read_book_image) 要书里的图。
+    /// 这个文件不归你管就返回 [`Preview::Pass`]。最多 15 秒
     fn open_preview(_file: &File, _ext: &str) -> Result<Preview, String> {
         Ok(Preview::Pass)
     }
@@ -127,6 +131,19 @@ pub trait Plugin {
     /// 同一个文件会一段段连着要：读好的索引留在 `thread_local!` 里，用 [`fingerprint`] 认出是不是同一个文件。最多 15 秒
     fn render_segment(_file: &File, _ext: &str, _segment: u32, _max_size: u32) -> Result<TextureData, String> {
         Err(tr("这个插件不预览长页", "This plugin doesn't preview long pages").into())
+    }
+
+    /// 能力 `[preview]`（接口 0.29 起）：书的第 `chapter` 章（从 0 开始）的正文，一段一个（[`BookBlock`]，用 [`book_block`] 建）。
+    /// 只给结构和字，字体、字号、颜色、边距由用户挑，书里的 CSS 不用管。同一个文件会一章章连着要：
+    /// 解析好的书留在 `thread_local!` 里，用 [`fingerprint`] 认出是不是同一个文件。最多 15 秒
+    fn read_chapter(_file: &File, _ext: &str, _chapter: u32) -> Result<Vec<BookBlock>, String> {
+        Err(tr("这个插件不预览书", "This plugin doesn't preview books").into())
+    }
+
+    /// 能力 `[preview]`（接口 0.29 起）：书里的一张图（[`BookImage::src`]、[`Book::cover`]）。JPEG、PNG、WebP、GIF 原样给
+    /// （[`TextureData::Encoded`]），宿主来解、来缩；SVG 这类画成像素给（[`TextureData::Rgba`]），长边不要比 `max_size` 大。最多 15 秒
+    fn read_book_image(_file: &File, _ext: &str, _src: &str, _max_size: u32) -> Result<TextureData, String> {
+        Err(tr("这个插件不预览书", "This plugin doesn't preview books").into())
     }
 
     /// 能力 `[preview]`（接口 0.6 起）：把动画的第 `frame` 帧（从 0 开始）画成一整张图：前面的帧按格式的规则叠好以后，
@@ -384,6 +401,21 @@ macro_rules! register_plugin {
                     max_size: u32,
                 ) -> ::core::result::Result<$crate::TextureData, ::std::string::String> {
                     <$t as $crate::Plugin>::render_segment(file, &ext, segment, max_size)
+                }
+                fn read_chapter(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    chapter: u32,
+                ) -> ::core::result::Result<::std::vec::Vec<$crate::BookBlock>, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_chapter(file, &ext, chapter)
+                }
+                fn read_book_image(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    src: ::std::string::String,
+                    max_size: u32,
+                ) -> ::core::result::Result<$crate::TextureData, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_book_image(file, &ext, &src, max_size)
                 }
                 fn resolve(page: $crate::WebPage) -> ::core::result::Result<$crate::Resolved, ::std::string::String> {
                     <$t as $crate::Plugin>::resolve(page)
@@ -783,6 +815,67 @@ impl Image {
 /// 一页的大小（[`Preview::Pages`] 里用），PDF 是点（1/72 英寸）
 pub fn page(width: f32, height: f32) -> Page {
     Page { width, height }
+}
+
+/// 一本书（[`Preview::Book`] 里用，接口 0.29 起）：书名和有几章（每章的名字、大约多少字）。别的（作者、语言、目录、插图、封面）
+/// 照字段直接填；一页一张图的书（漫画）不给 `chapters`，给 [`Book::pages`]
+///
+/// ```ignore
+/// let mut b = book("Walden", vec![book_chapter("Economy", 12000), book_chapter("Where I Lived", 5000)]);
+/// b.authors = vec!["Henry David Thoreau".into()];
+/// b.language = "en".into();
+/// Ok(Preview::Book(b))
+/// ```
+pub fn book(title: impl Into<String>, chapters: Vec<BookChapter>) -> Book {
+    Book {
+        title: title.into(),
+        authors: Vec::new(),
+        language: String::new(),
+        rtl: false,
+        chapters,
+        pages: Vec::new(),
+        toc: Vec::new(),
+        images: Vec::new(),
+        cover: String::new(),
+        locked: false,
+    }
+}
+
+/// 书的一章（接口 0.29 起）：章名（可以空着）、大约多少字（中日韩一个字算一个，别的一个词算一个）
+pub fn book_chapter(title: impl Into<String>, words: u32) -> BookChapter {
+    BookChapter { title: title.into(), words }
+}
+
+/// 书里的一处（接口 0.29 起）：第几章、章里的哪个锚点（空的是这一章开头）
+pub fn book_place(chapter: u32, anchor: impl Into<String>) -> BookPlace {
+    BookPlace { chapter, anchor: anchor.into() }
+}
+
+/// 书里的一段（[`Plugin::read_chapter`] 里用，接口 0.29 起），靠头排、不缩进、没有锚点
+///
+/// ```ignore
+/// book_block(BookBlockKind::Heading(1), vec![book_span("第一章")])
+/// ```
+pub fn book_block(kind: BookBlockKind, spans: Vec<BookSpan>) -> BookBlock {
+    BookBlock { kind, spans, align: BookAlign::Start, indent: 0, anchors: Vec::new() }
+}
+
+/// 一小段普通的字（接口 0.29 起），用 [`BookSpan::styled`]、[`BookSpan::link`] 加样子和链接
+pub fn book_span(text: impl Into<String>) -> BookSpan {
+    BookSpan { text: text.into(), style: BookStyle::empty(), link: None, ruby: String::new() }
+}
+
+impl BookSpan {
+    /// 加上样子（粗体、斜体……）
+    pub fn styled(mut self, style: BookStyle) -> Self {
+        self.style |= style;
+        self
+    }
+    /// 点了去哪
+    pub fn link(mut self, link: BookLink) -> Self {
+        self.link = Some(link);
+        self
+    }
 }
 
 /// 一段动画（[`Preview::Animation`] 里用，接口 0.6 起）：画面的宽、高（像素），每帧显示多少毫秒。

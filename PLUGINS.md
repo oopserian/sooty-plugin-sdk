@@ -18,7 +18,7 @@ my-plugin/
 | 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」，换掉原文件（0.10），打开工作台把几张素材排成一张（0.13，`studio_setup`、`compose`） | 0.1 |
 | 后台分析 | `[analyzer]` | `analyze` | SOOTY 空闲时把素材一个个交过来 | 0.3 |
 | 详情面板 | `[[panels]]` | `render_panel` | 详情面板显示这块时，插件给数据，宿主来画 | 0.3 |
-| 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画（字体还能交一份装进系统的，0.28） | 0.5 起，见「预览」 |
+| 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画（字体还能交一份装进系统的，0.28；书按章交段落、排版归宿主，0.29） | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
 | 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24；先存小份，0.25；点了「存」先看一眼，0.26；会动的照片，0.27） | 0.12 |
@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.28.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.29.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.28.x` 对应清单里的 `api = "0.28"`。
+SDK 版本号的前两位就是插件接口的版本：`v0.29.x` 对应清单里的 `api = "0.29"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.28.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.28"
+api = "0.29"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.28"` |
+| `api` | 用的接口版本，比如 `"0.29"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
@@ -629,6 +629,7 @@ extensions = ["pdf"]
 | `Preview::Model` | 3D 模型 | `read_meshes`、`read_texture` | 0.6 |
 | `Preview::Image` | 宿主不会解的图片，或者矢量图 | `render_image` | 0.6 |
 | `Preview::Font` | 字体 | `render_text`（装到电脑上再加 `font_file`，0.28） | 0.6 |
+| `Preview::Book` | 书 | `read_chapter`、`read_book_image` | 0.29 |
 | `Preview::Pass` | 这个文件不归你管：宿主问下一个插件，都不管就照常处理 | | 0.5 |
 
 几种都一样的：
@@ -890,6 +891,41 @@ fn font_file(file: &File, _ext: &str) -> Result<Vec<u8>, String> {
 - 交回的要是 TrueType、OpenType 或字体集，里面的字体和 `open_preview` 给的一款款对得上；不是的 SOOTY 不装。最多 256 MB、2 分钟。
 - 装没装、装的是不是旧版，SOOTY 照字段里的 PostScript 名和版本比（清单里字段的 `role`，见「字段」），所以要能装的字体插件，后台分析要写这两个字段。
 
+#### 书（接口 0.29）
+
+EPUB、MOBI 这类正文能重新排的书，插件只拆结构，排版、翻页、目录、找字、脚注、记住读到哪、插图墙都是宿主做的：字号、字体、纸的颜色由用户挑，每本书都一样好读。
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let b = parse(file)?;
+    let mut book = book(&b.title, b.spine.iter().map(|c| book_chapter(&c.title, c.words)).collect());
+    book.authors = b.authors.clone();
+    book.language = b.language.clone();                          // "zh-Hans"、"en"、"ja"
+    book.toc = b.toc.iter().map(|t| BookTocEntry { title: t.title.clone(), depth: t.depth, place: book_place(t.chapter, &t.anchor) }).collect();
+    book.images = b.figures();                                    // 插图墙用，图标、花边不用给
+    book.cover = b.cover_path.clone();                            // 没有封面留空，宿主排一张字的
+    Ok(Preview::Book(book))
+}
+
+// 第 chapter 章的正文，一段一个
+fn read_chapter(file: &File, _ext: &str, chapter: u32) -> Result<Vec<BookBlock>, String> {
+    let b = parse(file)?;
+    Ok(b.chapter(chapter)?.paragraphs().map(|p| book_block(BookBlockKind::Paragraph, vec![book_span(p)])).collect())
+}
+
+// 书里的一张图：JPEG、PNG、WebP、GIF 原样给
+fn read_book_image(file: &File, _ext: &str, src: &str, _max_size: u32) -> Result<TextureData, String> {
+    Ok(TextureData::Encoded(parse(file)?.entry(src)?))
+}
+```
+
+- 一章是书本身拆成的一段（EPUB 的一个 spine 文件），不一定和目录一一对应。`words` 是大约多少字（中日韩一个字算一个，别的一个词算一个），宿主没读到那一章时照它估长短、算读到了全书的哪儿。
+- `BookBlock` 只说一段是什么：普通段落、标题（1–6）、引文、列表的一项（带记号）、原样排的（代码、诗）、分隔线、图、表格的一行、脚注的正文。字里的粗体、斜体、上下标这些用 `BookStyle`，链接分书里的一处（`place`）、脚注（`note`，宿主浮出来不跳）、网址（`web`）。书里的 CSS、字体、颜色不用给。
+- 链接、目录指着的地方写成 `book_place(第几章, 锚点)`，锚点是那一段 `anchors` 里的一个（HTML 的 id）。
+- 漫画、固定版式这类一页一张图的书不给 `chapters`，给 `pages`（每页一张图），宿主照 `rtl` 往左或往右一页页翻。
+- 加了 DRM、读不了正文的书别报错：把读得到的书名、作者和封面照常给，`locked` 设成 true，`chapters`、`pages` 空着。宿主照样做缩略图、写字段，预览里画一把锁、让用户用默认应用打开。只有正文真的加了密才算锁着：只混淆了字体、只加密了几张图的照常给正文。
+- 一章最多 2 万段、200 万个字，书最多 10 万章、10 万张插图，多出来的宿主截掉。
+- 书名、作者、正文这些要能搜的照样用后台分析写成字段。
 
 ### 标签建议（接口 0.6）
 
@@ -1522,7 +1558,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.28.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.29.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1545,7 +1581,7 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.28，也照常加载 0.1 到 0.27 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
+- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.29，也照常加载 0.1 到 0.28 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
 - 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 
