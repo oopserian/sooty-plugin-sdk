@@ -50,10 +50,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v0.29.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.0.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v0.29.x` 对应清单里的 `api = "0.29"`。
+SDK 版本号的前两位就是插件接口的版本：`v1.0.x` 对应清单里的 `api = "1.0"`。
 
 ### 2. 清单
 
@@ -62,7 +62,7 @@ SDK 版本号的前两位就是插件接口的版本：`v0.29.x` 对应清单里
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "0.29"
+api = "1.0"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +123,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"0.29"` |
+| `api` | 用的接口版本，比如 `"1.0"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
@@ -1558,14 +1558,14 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@0.29.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@1.0.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
 - JavaScript：`jco componentize`
 - Python：`componentize-py`
 
-组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`read-text`、`render-segment`、`render-frame-with`、`studio-setup`、`compose`、`studio-mesh`、`studio-image` 二十二个函数（用不到的返回错误，`analyze` 返回 `skip`，`open-preview` 返回 `pass`），导入 `host` 接口。
+组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`estimate-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`render-frame-with`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`font-file`、`read-text`、`render-segment`、`read-chapter`、`read-book-image`、`resolve`、`glance`、`studio-setup`、`compose`、`studio-mesh`、`studio-image` 28 个函数（用不到的返回错误；`analyze` 返回 `skip`，`open-preview`、`resolve` 返回 `pass`，`glance` 返回没有），导入 `host` 接口。
 
 ### 用 C 写的库
 
@@ -1581,8 +1581,10 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 
 ## 版本和兼容
 
-- 清单里的 `api` 是插件用的接口版本。现在的 SOOTY 支持 0.29，也照常加载 0.1 到 0.28 的插件，旧插件不用重新编译，只是用不了新功能（每个功能要哪一版见上面各节）。
-- 升级：清单改成新的 `api`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有几处要改：直接构造 `CommandResult { … }` 的要补上后来加的 `new_files`（0.2 起）、`replaced`（0.10 起），用 `CommandResult::patches(…)`、`files(…)` 最省事；手写 `AssetPatch { … }` 的要补上 `set_regions`、`remove_regions`；手写 `Animation { … }` 的要补上 `scalable`、`independent`、`colors`（0.11 起），用 `animation(…)` 最省事；`Stage { … }` 要补上 `scenery: None`，手写 `Layer { … }` 的要补上 `blur: 0.0`（0.21 起，用 `Layer::new(…)` 最省事）；手写 `Param { … }`、`Setup { … }`、`Timeline { … }`、`OptionItem { … }` 的要补上 `keyframes: false`、`group: None`、`moves: vec![]`、`sound: None`、`color: None`（0.22 起，用 `param(…)`、`setup(…)`、`choice(…)` 最省事）。
+- **1.0 起只加不改**。照 1.0 编的插件在以后每个支持 1.x 的 SOOTY 里照常能用，不用重新编译。出过的字段、函数不删、不改名、不改类型、不改意思；会多出来的只有新字段、新函数、插件能交回来的新种类。你没写的新字段按零值算（数是 0、开关是关、字和列表是空的、可以没有的就没有），零值和没有这个字段时一个意思。
+- 清单里的 `api` 写你用的那一版 SDK 的版本。比用户的 SOOTY 支持的新，用户那边会提示先更新 SOOTY；用不到新东西就不用追着升。
+- 1.0 和 0.29 的内容一样。0.1 到 0.29 的插件也照常能加载，不用重新编译，只是用不了后来的功能（每个功能要哪一版见上面各节，写着 0.x 的 1.0 都有）。
+- 从 0.x 升到 1.0：清单改成 `api = "1.0"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 
 ## 打包发布
