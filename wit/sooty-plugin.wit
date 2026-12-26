@@ -1,4 +1,4 @@
-/// SOOTY 插件接口 1.0。
+/// SOOTY 插件接口 1.1。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
@@ -8,6 +8,13 @@
 /// 版本规则：1.x 只加不改。出过的字段、函数不删、不改名、不改类型、不改意思；会多出来的只有新字段、新函数、插件能交回来的新种类。
 /// 照 1.0 编的插件在以后每个 1.x 的 SOOTY 里照常能用，不用重新编译：新字段的零值（0、false、空的、none）都和没有这个字段时一个意思。
 /// 0.1 到 0.29 的插件也照常能加载（旧接口在 v0.1/ 到 v0.29/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+///
+/// 1.1 比 1.0 多了 3D 模型的几样：清漆、绒、玻璃、虹彩这些材质（material 的 clearcoat、sheen、transmission 这些），第二套贴图坐标（texture-ref 的 uv-set），
+/// 换款式（model 的 variants），一层层的节点、骨架和动画（model 的 nodes、skins、clips，read-mesh-extras、read-clip）：
+/// 插件只说有哪些节点、什么时候动到哪，宿主自己摆姿势、播放。
+/// 还有字体的几样：排好的字（shape-text）、字形的轮廓（glyph-outlines）、没有码位的字形（list-glyphs），字体多高（font-face 的 ascender 这些）：
+/// 宿主自己折行、自己画，字能跟着手变粗变细。
+/// 还有问视频、音频里有什么（宿主接口的 read-media-info）：每条轨的编码、帧率、码率、色彩、声道，字幕、章节、标签，插件不用自己拆封装。
 ///
 /// 1.0 和 0.29 的内容一样，只是定下来了。1.0 之前每一版多了什么：
 /// 0.3 比 0.2 多了后台分析（analyze）和详情面板（render-panel）；0.4 多了图上的区域（素材的 regions，补丁的 set-regions、remove-regions）；
@@ -65,7 +72,11 @@
 /// 用户点了「安装」，宿主把它装到这台电脑上，别的软件也能用。
 /// 0.29 多了书（preview 的 book、read-chapter、read-book-image）：插件把电子书拆成目录、一章章的段落和插图，
 /// 宿主照用户挑的字号、字体、纸排版，目录、找字、脚注、记住读到哪、插图墙都由宿主来做；漫画这类一页一张图的照页翻。
-package sooty:plugin@1.0.0;
+/// 1.1 比 1.0 多了：分页文档（preview 的 pages）的目录、页码（read-document）、页上的字、链接、图、用到的字体和颜色（read-page）、
+/// 只画一块（render-page-area）、里面的图（read-page-image）；要密码的文件（preview 的 password、宿主接口的 password）；
+/// 借系统里的字体（宿主接口的 find-system-font）、画彩色表情（宿主接口的 draw-emoji）、解文件里放的 HEIC 照片（宿主接口的 decode-image）；表格的行高、藏起来的行列、框线、换行、条件格式、图表和图片
+/// （sheet、cell、cell-style 的新字段，render-sheet-object）和整列地读（read-columns）；把代码块画成图（清单 [diagrams]，draw-diagram）。
+package sooty:plugin@1.1.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -248,10 +259,211 @@ interface types {
         height: f32,
     }
 
+    /// 分页文档页上的一块（接口 1.1 起）。用页的单位（和 page 的 width、height 一样），原点在页的左上角，往右、往下是正的
+    record page-area {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    }
+
+    /// 分页文档里的一处（接口 1.1 起）：目录、文档里的链接指着的地方
+    record page-place {
+        /// 第几页，从 0 开始
+        page: u32,
+        /// 离页顶多远（页的单位），宿主把这里滚到窗口上边。就是页顶、不知道的写 0
+        y: f32,
+    }
+
+    /// 分页文档目录里的一项（接口 1.1 起）
+    record page-toc-entry {
+        title: string,
+        /// 第几层：0 是最外一层，往里一层加一，最多 8
+        depth: u8,
+        place: page-place,
+    }
+
+    /// 整份分页文档的事（接口 1.1 起），read-document 用
+    record document {
+        /// 目录：PDF 的书签、幻灯片每页的标题、Word 的各级标题，按文档里的顺序，最多 100000 项，没有给空的
+        toc: list<page-toc-entry>,
+        /// 每页的页码，和页一一对应：文档里写着「iv」「A-3」这类的照写。就是 1、2、3 的整个给空的，宿主照第几页写
+        labels: list<string>,
+        /// 从右往左翻的（竖排的书、日本漫画）：两页并排时头一页在右边
+        rtl: bool,
+    }
+
+    /// 页上的字、链接、图，用到的字体和颜色（接口 1.1 起），read-page 用。找字、选字、复制、点链接都靠它
+    record page-content {
+        /// 页上所有的字，照画的先后一段段连着放（一段是什么见 runs）。不用自己补换行、空格，也不用管分栏：
+        /// 宿主照每个字的位置连成一行行、一段段，断开的词接好，再给用户找、选、复制
+        text: string,
+        /// 每个字（Unicode 码位，不是字节）沿着基线从哪到哪，离这一段的起点多远（页的单位）：开头、结尾成对放，
+        /// 所以长度正好是 text 字数的两倍。一个字形里有几个字的（ﬁ）平分它的宽
+        spans: list<f32>,
+        /// 一段段字，按顺序正好把 text 分完
+        runs: list<page-run>,
+        /// 用到的字体
+        fonts: list<page-font>,
+        /// 画到页上的颜色（字、线、色块，不算图片里的），占得多的在前，最多 64 种
+        colors: list<page-color>,
+        /// 页上的图片，按画的先后。整页一张图的（扫描件）也算
+        images: list<page-image>,
+        links: list<page-link>,
+    }
+
+    /// 页上连着写的一段字（接口 1.1 起）：同一款字体、一样大、沿着一条直线写。分多长随便，一个字一段也行
+    record page-run {
+        /// page-content 的 text 里接下来几个字（Unicode 码位）是这一段的。空的一段、空的一格写 0，后面照样换行、换格
+        length: u32,
+        /// 起点，在基线上。竖排的字，基线是从上往下穿过字正中间的那条线
+        x: f32,
+        y: f32,
+        /// 沿着基线往哪边写，长度是 1 的向量：横着写是 (1, 0)，竖排、顺时针转了 90 度的是 (0, 1)
+        dx: f32,
+        dy: f32,
+        /// 字号（页的单位）
+        size: f32,
+        /// 是 page-content 的 fonts 里第几个，不知道写 4294967295
+        font: u32,
+        /// 字的颜色 0xRRGGBB
+        color: u32,
+        /// 竖排的：字是正的，从上往下一个个排
+        vertical: bool,
+        /// 看不见的字：扫描件认过字、铺在图上的那一层。照样能找、能选
+        hidden: bool,
+        /// 这一段后面是什么。文档自己分好了段的（Word、幻灯片）照着写，不知道的（PDF）写 unknown，宿主照位置认
+        after: text-break,
+    }
+
+    /// 一段字后面是什么（接口 1.1 起）
+    enum text-break {
+        /// 不知道，宿主照字的位置来认
+        unknown,
+        /// 同一段接着写：换了字体、颜色，或者一行放不下折到了下一行。折行的地方原来有空格的，把空格写在 text 里
+        none,
+        /// 同一段里换行（Shift+回车）
+        line,
+        /// 这一段完了
+        paragraph,
+        /// 表格里的这一格完了，右边还有。一行里最后一格完了写 paragraph
+        cell,
+    }
+
+    /// 页上用到的一款字体（接口 1.1 起）
+    record page-font {
+        /// 字体名，照文件里写的，去掉子集的前缀（「ABCDEF+PingFangSC-Medium」写「PingFangSC-Medium」）
+        name: string,
+        bold: bool,
+        italic: bool,
+        /// 文件里没带这款字体、这台电脑上也没有，是拿别的字体顶替画的
+        substituted: bool,
+    }
+
+    /// 页上用到的一种颜色（接口 1.1 起）
+    record page-color {
+        /// 0xRRGGBB
+        color: u32,
+        /// 大约占页面的多少，0–1
+        share: f32,
+        /// 专色的名字（PANTONE 289 C 这种），照十成印的那一种才写。不是专色的写空的
+        name: string,
+    }
+
+    /// 页上的一张图（接口 1.1 起）
+    record page-image {
+        /// 宿主原样交回 read-page-image 要图。同一张图用了几次的写一样的，宿主照它去重
+        id: string,
+        area: page-area,
+        /// 原图多大（像素）
+        width: u32,
+        height: u32,
+    }
+
+    /// 页上的一个链接（接口 1.1 起）
+    record page-link {
+        area: page-area,
+        target: page-target,
+    }
+
+    /// 页上的链接点了去哪（接口 1.1 起）
+    variant page-target {
+        /// 文档里的一处
+        place(page-place),
+        /// 网址（http、https、mailto），宿主问过用户再用浏览器打开
+        web(string),
+    }
+
+    /// 文件要密码才打得开（接口 1.1 起），见 preview 的 password
+    record password-request {
+        /// 用户填过了，但不对
+        wrong: bool,
+    }
+
+    /// 想要一款什么字体（接口 1.1 起），宿主接口的 find-system-font 用
+    record font-request {
+        /// 字体名，照文件里写的：「SimSun」「MicrosoftYaHei-Bold」「Helvetica Neue」这类家族名、PostScript 名都行，不知道写空的
+        name: string,
+        /// 粗细 100–900，400 是常规
+        weight: u16,
+        italic: bool,
+        serif: bool,
+        monospace: bool,
+        /// 要用它写的字，不用去掉重复的。宿主挑写得出最多的那款，大的字体交回来的只有这些字。
+        /// 交回来的那款里没有的字，拿剩下的再要一次，宿主换一款
+        text: string,
+        /// 文档的语言（BCP 47），不知道写空的：同一个汉字简体、繁体、日文、韩文的写法不一样，宿主照它挑
+        language: string,
+    }
+
+    /// 系统里的一款字体（接口 1.1 起），宿主接口的 find-system-font 用
+    record system-font {
+        /// 一份 TrueType、OpenType 文件，照常从 cmap 里按 Unicode 查。中日韩这种很大的字体只留要的那些字
+        data: list<u8>,
+        /// 是哪款（家族名）
+        name: string,
+        /// 就是要的那款。不是的是挑了款像的顶替，字宽可能不一样
+        exact: bool,
+        /// 交回来的这款实际多粗、是不是斜的：要粗体、斜体，这款里没有的，插件自己描粗、斜过去
+        weight: u16,
+        italic: bool,
+    }
+
+    /// 画好的一个彩色表情（接口 1.1 起），宿主接口的 draw-emoji 给的
+    record emoji {
+        /// 透明底。四周空着至少一个像素，贴的时候挪半个像素、转一点，边上不会切掉
+        image: image,
+        /// 图的左上角在落笔的点（基线上）右边、下面多少个像素。一般在基线上面，y 是负的
+        x: f32,
+        y: f32,
+        /// 占多宽（像素）：下一个字从落笔的点往右这么远开始
+        advance: f32,
+    }
+
     /// 一张图（接口 0.6 起）：PSD 这类宿主自己不会解的图片格式。宽、高是原图的像素，1–300000
     record image-info {
         width: u32,
         height: u32,
+        /// （接口 1.1 起）图带着的颜色配置叫什么，给人看的，写在详情面板上，如「CMYK」「ProPhoto RGB」。空的照 picture-icc 给的认。
+        /// 像素已经换成别的颜色才交出来的（CMYK、16 位的大色域）写上原来那份的名字
+        profile: string,
+        /// （接口 1.1 起）一个文件里有好几张图的（图标的各种尺寸、一层层分开存的），按给人看的顺序，最多 4096 张；空的是只有一张。
+        /// 宿主排成一列让用户挑，用 render-picture 要图。上面的 width、height、profile 写 first 那一张的
+        pictures: list<picture>,
+        /// （接口 1.1 起）先看第几张（从 0 开始），缩略图也是它
+        first: u32,
+        /// （接口 1.1 起）文件不完整（没下载完、中间坏了一段）：读得出来的照常画，没有的地方是透明的，宿主在旁边说一声
+        truncated: bool,
+    }
+
+    /// 一个文件里的一张图（接口 1.1 起）
+    record picture {
+        /// 给人看的名字，比如「32 × 32」「Depth」；空的宿主写宽高
+        name: string,
+        width: u32,
+        height: u32,
+        /// 和 image-info 的 profile 一样
+        profile: string,
     }
 
     /// 原图上的一块（像素，原点在左上角），render-image 用
@@ -322,6 +534,74 @@ interface types {
         frozen-columns: u32,
         /// 合并的单元格，最多 10000 块，不能互相重叠。整块显示左上角那一格的内容
         merged: list<cell-range>,
+        /// （接口 1.1 起）和默认不一样高的行，按行的先后
+        row-heights: list<row-height>,
+        /// （接口 1.1 起）默认的行高，单位是点（1/72 英寸），0 是宿主定的
+        default-row-height: f32,
+        /// （接口 1.1 起）藏起来的行、列，按先后，不能重叠
+        hidden-rows: list<line-range>,
+        hidden-columns: list<line-range>,
+        /// （接口 1.1 起）不画网格线
+        no-grid: bool,
+        /// （接口 1.1 起）浮在格子上面的图表、图片，按叠放的先后，最多 1000 个。宿主用 render-sheet-object 要图
+        objects: list<sheet-object>,
+        /// （接口 1.1 起）能排序、筛选的几块，不能重叠，最多 100 块。每块的第一行是表头，下面都是数据，
+        /// 合计、备注这些别算进来。宿主在表头上放排序和筛选；写空的就照冻结的行猜：冻结的最后一行是表头
+        tables: list<cell-range>,
+        /// （接口 1.1 起）太大没读完：rows 只写读了的，后面还有。宿主会说一声只看得到前多少行
+        truncated: bool,
+    }
+
+    /// 一行多高（接口 1.1 起）
+    record row-height {
+        row: u32,
+        /// 单位是点（1/72 英寸），最高 409
+        height: f32,
+    }
+
+    /// 连着的几行、几列（接口 1.1 起）：从第 first 个（从 0 开始）起 count 个
+    record line-range {
+        first: u32,
+        count: u32,
+    }
+
+    /// 浮在格子上面的东西是什么（接口 1.1 起）
+    enum sheet-object-kind {
+        /// 文本框、形状这类
+        other,
+        picture,
+        chart,
+    }
+
+    /// 浮在格子上面的一样东西（接口 1.1 起）
+    record sheet-object {
+        kind: sheet-object-kind,
+        /// 左上角在哪一格，离这一格的左边、上边多远（点）
+        row: u32,
+        column: u32,
+        dx: f32,
+        dy: f32,
+        /// 多大（点）
+        width: f32,
+        height: f32,
+        /// 图表的标题、图片的说明，没有写空的
+        title: string,
+        /// 点了去哪，和 cell 的 link 一样写，没有写空的
+        link: string,
+    }
+
+    /// 一列里连着的一截（接口 1.1 起），read-columns 用。从要的第一行起一格一个，后面全是空格子的能不给：
+    /// 东西稀稀拉拉的大表不用一格格地写空的
+    record column-data {
+        /// 这一截每格显示的字（和 cell 的 text 一样）一格接一格连在一起
+        text: string,
+        /// 每格的字到 text 的第几个字节为止
+        ends: list<u32>,
+        /// 每格的数（和 cell 的 number 一样），不是数的写 NaN。和 ends 一样多
+        numbers: list<f64>,
+        /// 每格的值是什么类型（和 cell 的 kind 一样）：排序时数、字、逻辑值、错误分开排，算合计时不算日期。和 ends 一样多，
+        /// 或者写空的，照上面两样猜：有数的是 number，没有数、有字的是 text
+        kinds: list<cell-kind>,
     }
 
     /// 单元格里的值是什么类型（接口 0.6 起）。宿主按它对齐：数字、日期靠右，逻辑值、错误居中，别的靠左
@@ -356,6 +636,86 @@ interface types {
         fill: option<u32>,
         /// 不给就按值的类型对齐
         align: option<align>,
+        /// （接口 1.1 起）一行写不下就折行（Excel 的「自动换行」）。不折的照旧伸进右边空着的格子
+        wrap: bool,
+        /// （接口 1.1 起）上下对齐，不给是靠下
+        vertical-align: option<vertical-align>,
+        /// （接口 1.1 起）往里缩几个字符
+        indent: u8,
+        /// （接口 1.1 起）字号，单位是点，0 是默认的
+        font-size: f32,
+        /// （接口 1.1 起）四边的框线，不给是没有
+        borders: option<cell-borders>,
+        /// （接口 1.1 起）字转多少度：正的往上斜（逆时针），-90 到 90。255 是字不转、一个字一行竖着排下来
+        rotation: s16,
+        /// （接口 1.1 起）一行写不下就把字缩小到写得下（Excel 的「缩小字体填充」），折行的不缩
+        shrink: bool,
+    }
+
+    /// 上下对齐（接口 1.1 起）
+    enum vertical-align {
+        top,
+        middle,
+        bottom,
+    }
+
+    /// 单元格四边的框线（接口 1.1 起），没有的那边不给
+    record cell-borders {
+        left: option<cell-border>,
+        right: option<cell-border>,
+        top: option<cell-border>,
+        bottom: option<cell-border>,
+        /// 斜线（斜线表头）：从左上到右下、从左下到右上
+        down: option<cell-border>,
+        up: option<cell-border>,
+    }
+
+    /// 一条框线（接口 1.1 起）
+    record cell-border {
+        style: border-style,
+        /// 0xRRGGBB
+        color: u32,
+    }
+
+    /// 框线的样子（接口 1.1 起）
+    enum border-style {
+        thin,
+        /// 比 thin 还细
+        hair,
+        medium,
+        thick,
+        double,
+        dashed,
+        dotted,
+    }
+
+    /// 条件格式画的数据条（接口 1.1 起）
+    record cell-bar {
+        /// 从格子的哪儿到哪儿，0 是左边、1 是右边。有负数的从中间那条零线往左右画
+        start: f32,
+        end: f32,
+        /// 0xRRGGBB
+        color: u32,
+    }
+
+    /// 条件格式画的图标（接口 1.1 起）
+    record cell-icon {
+        /// 哪一套，写 Excel 里的名字：「3Arrows」「3TrafficLights1」「4Rating」「5Quarters」这些
+        name: string,
+        /// 这一套里第几个，从 0 开始，和 Excel 一样从差到好
+        index: u8,
+    }
+
+    /// 一格里连着的一截字是什么样子（接口 1.1 起）
+    record cell-run {
+        /// 几个字（码位）
+        length: u32,
+        bold: bool,
+        italic: bool,
+        underline: bool,
+        strikethrough: bool,
+        /// 0xRRGGBB，不给是默认的
+        color: option<u32>,
     }
 
     /// 一个单元格（接口 0.6 起）
@@ -368,6 +728,19 @@ interface types {
         formula: string,
         /// 不给是默认样式
         style: option<cell-style>,
+        /// （接口 1.1 起）这一格的数：数字是没按格式写之前的（「12.5%」是 0.125），日期是 Excel 的日期序号，不是数的不给。
+        /// 用户选中几格，宿主拿它算合计、平均
+        number: option<f64>,
+        /// （接口 1.1 起）条件格式的数据条、图标。条件格式改的字色、底色写进 style
+        bar: option<cell-bar>,
+        icon: option<cell-icon>,
+        /// （接口 1.1 起）点了去哪：网址，或者「#工作表!A1」这样这份文件里的一处，没有写空的
+        link: string,
+        /// （接口 1.1 起）批注，没有写空的
+        note: string,
+        /// （接口 1.1 起）字有几种样子的（一句话里几个字标红），从头到尾一截截写，盖过 style 里的粗细、斜体、线和字色。
+        /// 整格一个样子的写空的
+        runs: list<cell-run>,
     }
 
     /// 3D 网格的顶点怎么连（接口 0.6 起）
@@ -390,6 +763,14 @@ interface types {
         indices: u32,
         /// 用哪个材质（model 的 materials 里的序号）；none 用宿主默认的浅灰色材质
         material: option<u32>,
+        /// 换款式时换成哪个材质（接口 1.1 起）：(model 的 variants 里的序号, materials 里的序号)。没列到的款式照旧用 material
+        variants: list<tuple<u32, u32>>,
+        /// 有第二套贴图坐标（接口 1.1 起），数据用 read-mesh-extras 要。材质里有贴图用第二套（texture-ref 的 uv-set 是 1）时要给
+        second-uvs: bool,
+        /// 跟着骨头动的（接口 1.1 起）：每个顶点跟几根骨头，0 是不跟，最多 16。哪几根、各跟多少用 read-mesh-extras 要
+        joints: u32,
+        /// 有几个变形（接口 1.1 起）：表情、口型这类，每个变形是每个顶点挪多少，用 read-mesh-extras 要，最多 1024 个
+        morphs: u32,
     }
 
     /// 一个网格放在场景里的哪里（接口 0.6 起）。同一个网格可以放好几处
@@ -398,6 +779,11 @@ interface types {
         mesh: u32,
         /// 从网格的坐标换到场景坐标的 4×4 矩阵，按列存（和 glTF 一样），16 个数。插件把节点一层层的变换乘好再给
         transform: list<f32>,
+        /// 挂在哪个节点上（接口 1.1 起），model 的 nodes 里的序号。给了的话 transform 就是这个节点没放动画时在场景里的变换
+        /// （跟着骨头动的除外：它只跟着骨头，和自己挂在哪没关系，transform 是不变换）。宿主照节点把模型分成一个个零件，放动画时照节点重新摆
+        node: option<u32>,
+        /// 跟着哪副骨架动（接口 1.1 起），model 的 skins 里的序号。mesh-info 的 joints 不是 0 时才有
+        skin: option<u32>,
     }
 
     /// 贴图坐标超出 0–1 时怎么办（接口 0.6 起），和 glTF 的一样
@@ -426,6 +812,8 @@ interface types {
         offset: tuple<f32, f32>,
         scale: tuple<f32, f32>,
         rotation: f32,
+        /// 用第几套贴图坐标（接口 1.1 起）：0 是第一套（mesh 的 uvs），1 是第二套（mesh-extras 的 uvs）
+        uv-set: u32,
     }
 
     /// 透明怎么算（接口 0.6 起），和 glTF 的一样
@@ -468,6 +856,185 @@ interface types {
         double-sided: bool,
         /// 不受光照，直接显示颜色（glTF 的 KHR_materials_unlit，扫描、烘焙好光照的模型常用）
         unlit: bool,
+        /// 折射率（接口 1.1 起）：决定不是金属的地方反光多强、光穿过去折多少。水 1.33、玻璃 1.5、钻石 2.42；0 是没说，按 1.5
+        ior: f32,
+        /// 色散（接口 1.1 起）：不同颜色的光折得不一样，边上出彩虹，和 glTF 的 KHR_materials_dispersion 一样是 20 除以阿贝数。0 是没有
+        dispersion: f32,
+        /// 下面几样都是接口 1.1 起，和 glTF 同名的扩展一样，没有的就是 none
+        specular: option<specular>,
+        clearcoat: option<clearcoat>,
+        sheen: option<sheen>,
+        transmission: option<transmission>,
+        volume: option<volume>,
+        iridescence: option<iridescence>,
+        anisotropy: option<anisotropy>,
+        diffuse-transmission: option<diffuse-transmission>,
+    }
+
+    /// 不是金属的地方反光多强、什么颜色（接口 1.1 起），glTF 的 KHR_materials_specular
+    record specular {
+        /// 反光的强弱，0–1，一般是 1
+        factor: f32,
+        /// alpha 通道，和 factor 相乘
+        texture: option<texture-ref>,
+        /// 正对着看时反光的颜色，一般是白的，可以大于 1
+        color: tuple<f32, f32, f32>,
+        /// 颜色，和 color 相乘（按 sRGB 解）
+        color-texture: option<texture-ref>,
+    }
+
+    /// 清漆（接口 1.1 起）：最外面透明的一层漆，车漆、钢琴、碳纤维这类。glTF 的 KHR_materials_clearcoat
+    record clearcoat {
+        /// 这一层有多少，0–1
+        factor: f32,
+        /// 红色通道，和 factor 相乘
+        texture: option<texture-ref>,
+        /// 漆面的粗糙度，0–1
+        roughness: f32,
+        /// 绿色通道，和 roughness 相乘
+        roughness-texture: option<texture-ref>,
+        /// 漆面自己的法线贴图；没有的话漆面是光的，不跟着底下那层的法线贴图起伏
+        normal-texture: option<texture-ref>,
+        normal-scale: f32,
+    }
+
+    /// 绒（接口 1.1 起）：布料斜着看时边上那层柔光，丝绒、毛呢、缎子。glTF 的 KHR_materials_sheen
+    record sheen {
+        color: tuple<f32, f32, f32>,
+        /// 颜色，和 color 相乘（按 sRGB 解）
+        color-texture: option<texture-ref>,
+        roughness: f32,
+        /// alpha 通道，和 roughness 相乘
+        roughness-texture: option<texture-ref>,
+    }
+
+    /// 透光（接口 1.1 起）：玻璃、水、宝石，光穿过去看得见后面。和半透明（alpha-mode 的 blend）不一样，再透也照样反光。
+    /// glTF 的 KHR_materials_transmission
+    record transmission {
+        /// 透多少，0–1
+        factor: f32,
+        /// 红色通道，和 factor 相乘
+        texture: option<texture-ref>,
+    }
+
+    /// 有厚度的（接口 1.1 起）：实心的玻璃、果冻、玉，光在里面折、走得越远颜色越深。glTF 的 KHR_materials_volume
+    record volume {
+        /// 多厚，按网格自己的坐标算。0 是薄薄一层，光穿过去不拐弯
+        thickness: f32,
+        /// 绿色通道，和 thickness 相乘
+        thickness-texture: option<texture-ref>,
+        /// 光在里面走这么远，颜色变成 attenuation-color（按场景的坐标算）。0 是走多远都不变
+        attenuation-distance: f32,
+        attenuation-color: tuple<f32, f32, f32>,
+    }
+
+    /// 虹彩（接口 1.1 起）：肥皂泡、油膜、甲虫壳，换个角度看颜色就变。glTF 的 KHR_materials_iridescence
+    record iridescence {
+        factor: f32,
+        /// 红色通道，和 factor 相乘
+        texture: option<texture-ref>,
+        /// 那层薄膜的折射率，一般是 1.3
+        ior: f32,
+        /// 薄膜多厚，纳米：没有贴图时都是 thickness-max，有贴图时按它的绿色通道从 thickness-min 到 thickness-max
+        thickness-min: f32,
+        thickness-max: f32,
+        thickness-texture: option<texture-ref>,
+    }
+
+    /// 各向异性（接口 1.1 起）：拉丝金属、唱片、头发，高光拉成一道。glTF 的 KHR_materials_anisotropy
+    record anisotropy {
+        /// 拉得多长，0–1
+        strength: f32,
+        /// 朝哪个方向拉：从切线的方向逆时针转多少弧度
+        rotation: f32,
+        /// 红绿两个通道是方向（和 rotation 叠起来），蓝色通道和 strength 相乘
+        texture: option<texture-ref>,
+    }
+
+    /// 漫透射（接口 1.1 起）：光从背面照过来，正面看着亮，但看不见后面是什么。叶子、灯罩、纸、蜡。glTF 的 KHR_materials_diffuse_transmission
+    record diffuse-transmission {
+        /// 透过来多少，0–1
+        factor: f32,
+        /// alpha 通道，和 factor 相乘
+        texture: option<texture-ref>,
+        color: tuple<f32, f32, f32>,
+        /// 颜色，和 color 相乘（按 sRGB 解）
+        color-texture: option<texture-ref>,
+    }
+
+    /// 模型里的一个节点（接口 1.1 起）：零件、骨头，一层套一层
+    record model-node {
+        name: string,
+        /// 上一层是哪个节点，序号一定比自己小（先给上一层再给下一层）；none 是最外面一层
+        parent: option<u32>,
+        /// 相对上一层怎么放：先缩放、再旋转（四元数 x、y、z、w）、再平移。放动画时换掉的就是这三样
+        translation: tuple<f32, f32, f32>,
+        rotation: tuple<f32, f32, f32, f32>,
+        scale: tuple<f32, f32, f32>,
+        /// 拆不成上面三样的（有切变）直接给 4×4 矩阵，按列存，16 个数，这时不看上面三样；拆得成的空着
+        matrix: list<f32>,
+        /// 挂着带变形的网格的：没放动画时每个变形用多少（和 mesh-info 的 morphs 一样多个数）；空的是都不用
+        weights: list<f32>,
+    }
+
+    /// 一副骨架（接口 1.1 起）
+    record model-skin {
+        /// 每根骨头是哪个节点，最多 65535 根
+        joints: list<u32>,
+        /// 每根骨头的逆绑定矩阵：把顶点从网格的坐标换到这根骨头的坐标，4×4、按列存，一根 16 个数挨着排。空的是都不变换
+        inverse-bind: list<f32>,
+    }
+
+    /// 一段动画（接口 1.1 起）。怎么动用 read-clip 要
+    record model-clip {
+        /// 模型里的名字，没有就留空，宿主按第几段起名
+        name: string,
+        /// 多长，秒
+        seconds: f32,
+    }
+
+    /// 动画动的是节点的哪一样（接口 1.1 起）
+    enum track-path {
+        /// 平移，每个时刻 3 个数
+        translation,
+        /// 旋转，每个时刻 4 个数（四元数 x、y、z、w）
+        rotation,
+        /// 缩放，每个时刻 3 个数
+        scale,
+        /// 每个变形用多少，每个时刻和 mesh-info 的 morphs 一样多个数
+        weights,
+    }
+
+    /// 两个时刻之间怎么过去（接口 1.1 起），和 glTF 的一样
+    enum interpolation {
+        /// 不过渡，到了下一个时刻才换
+        step,
+        /// 匀速过去（旋转走最近的弧）
+        linear,
+        /// 三次样条：每个时刻给三份值，进来的切线、值、出去的切线
+        cubic,
+    }
+
+    /// 动画里的一条轨道（接口 1.1 起）：一个节点的一样怎么动
+    record model-track {
+        /// model 的 nodes 里的序号
+        node: u32,
+        path: track-path,
+        interpolation: interpolation,
+        /// 一个个时刻，秒，从小到大。第 0 秒是动画的开头：文件里晚一点才开始的，插件往前挪
+        times: list<f32>,
+        /// 每个时刻的值，挨着排
+        values: list<f32>,
+    }
+
+    /// 文件里原来哪边朝上（接口 1.1 起）。坐标照旧要转好再给，这一样只是告诉宿主原来是哪样：看形状像是躺着的，宿主照着扶起来
+    enum up-axis {
+        /// Y 朝上，不用转；没说的也算这种
+        y,
+        /// Z 朝上（STL、CAD 的习惯），插件转过来了
+        z,
+        /// 格式里没写（OBJ、PLY 这类），照原样给的
+        unknown,
     }
 
     /// 3D 模型（接口 0.6 起）：宿主画预览、缩略图要的结构。坐标按 glTF 的约定：右手系，+Y 朝上，正面朝 +Z。
@@ -483,6 +1050,42 @@ interface types {
         textures: list<texture-info>,
         /// 文件里一个单位是多少米（glTF 是 1）。不知道的（STL、OBJ 这类没写单位的）填 0，宿主显示尺寸时不写单位
         unit: f32,
+        /// 节点（接口 1.1 起），最多 500000 个。没有一层层结构的格式（STL、点云）空着
+        nodes: list<model-node>,
+        /// 骨架（接口 1.1 起），最多 10000 副
+        skins: list<model-skin>,
+        /// 动画（接口 1.1 起），最多 10000 段
+        clips: list<model-clip>,
+        /// 几个款式的名字（接口 1.1 起，glTF 的 KHR_materials_variants）：同一件东西的几种颜色、材料，宿主让用户点着换，最多 1000 个
+        variants: list<string>,
+        /// 文件里原来哪边朝上（接口 1.1 起）
+        up: up-axis,
+    }
+
+    /// 网格的别的数据（接口 1.1 起），用 read-mesh-extras 要。每种都按顶点的顺序排，用不上的空着
+    record mesh-extras {
+        /// 第二套贴图坐标，每个顶点两个数
+        uvs: list<f32>,
+        /// 跟着骨头动的、带变形的才有：摆姿势之前的位置、法线、切线，个数和 mesh 里的一样
+        /// （mesh 里给的是没放动画时已经摆好的样子）
+        positions: list<f32>,
+        normals: list<f32>,
+        tangents: list<f32>,
+        /// 每个顶点跟着哪几根骨头：model-skin 的 joints 里的序号，一个顶点 mesh-info 的 joints 个数
+        joints: list<u16>,
+        /// 跟每根骨头多少，和 joints 一一对应，加起来是 1
+        weights: list<f32>,
+        /// 一个个变形
+        morphs: list<morph>,
+    }
+
+    /// 一个变形（接口 1.1 起）：每个顶点挪多少。空的是不变
+    record morph {
+        /// 位置加多少，每个顶点三个数
+        positions: list<f32>,
+        /// 法线、切线加多少，每个顶点三个数
+        normals: list<f32>,
+        tangents: list<f32>,
     }
 
     /// 一个网格的数据（接口 0.6 起），每种数据都按顶点的顺序排，长度要和 mesh-info 说的对得上
@@ -562,6 +1165,16 @@ interface types {
         samples: list<string>,
         /// 缩略图上画的几个字：一般是「Aa」，中文字体「永」这类
         specimen: string,
+        /// 1 em 分成多少个字体单位（接口 1.1 起，常见的是 1000、2048），0 是没说
+        units: u32,
+        /// 从基线往上、往下到哪（接口 1.1 起），1 是一个 em：一行字的顶、底（往下的是负数），大写字母、小写 x 的顶。0 是没说
+        ascender: f32,
+        descender: f32,
+        cap-height: f32,
+        x-height: f32,
+        /// 中日韩字体是给哪种语言做的（接口 1.1 起）：zh-Hans、zh-Hant、ja、ko。同一个汉字几种语言写法不一样，宿主照它挑排版的文章、
+        /// 挑哪些算常用字。别的字体、说不准的留空，宿主看它写得出哪种
+        language: string,
     }
 
     /// 要用字体画的一段字（接口 0.6 起）
@@ -600,6 +1213,85 @@ interface types {
         missing: u32,
     }
 
+    /// 要排的一行字（接口 1.1 起）。只问每个字用哪个字形、摆在哪，不画
+    record shape-run {
+        /// 第几款字体（open-preview 给的 font 里的序号，从 0 开始）
+        face: u32,
+        /// 一行字，里面没有换行，最多 10000 个字
+        text: string,
+        /// 可变轴的值、OpenType 特性、语言，和 text-run 的一样
+        variations: list<tuple<string, f32>>,
+        features: list<tuple<string, u32>>,
+        language: string,
+        /// 竖着排：汉字、假名这些立着的一个个往下排，用竖排的标点和字形；拉丁字母、数字这些照横排排好，宿主整段转过来摆
+        vertical: bool,
+    }
+
+    /// 排好的一行字（接口 1.1 起）
+    record shaped-text {
+        /// 一簇簇的，照字的先后（从右往左写的也是），合起来正好是整行
+        clusters: list<shaped-cluster>,
+        /// 各簇的字形，一簇接一簇
+        glyphs: list<shaped-glyph>,
+    }
+
+    /// 排好的一簇（接口 1.1 起）：一个字，或者几个字合成的（连字、带附加符号的字）。断行只能断在两簇之间
+    record shaped-cluster {
+        /// 从 text 的第几个字节起（UTF-8），到下一簇的开头为止
+        start: u32,
+        /// shaped-text 的 glyphs 里有几个是这一簇的
+        glyphs: u32,
+        /// 占多宽，立着的是占多高；1 是一个 em
+        advance: f32,
+        /// 双向文字的层级（UAX #9），单数的从右往左写。一行里谁在左边由宿主照它排
+        level: u8,
+        /// 竖排时立着的
+        upright: bool,
+        /// 字体里没有这个字：宿主借别的字体画
+        missing: bool,
+    }
+
+    /// 一簇里的一个字形（接口 1.1 起）
+    record shaped-glyph {
+        glyph: u32,
+        /// 离这一簇的起点多远，x 往右、y 往上，1 是一个 em。起点在基线上、最左边（从右往左写的也是）；立着的在顶边正中
+        x: f32,
+        y: f32,
+    }
+
+    /// 一个字形的轮廓（接口 1.1 起），1 是一个 em，原点在基线上、最左边，y 往上。里面、外面照非零规则算
+    record glyph-outline {
+        /// 一笔笔怎么走：0 挪到、1 直线到、2 二次曲线到、3 三次曲线到、4 收口
+        verbs: list<u8>,
+        /// 每一笔要的点（x、y 一对），一笔接一笔：挪到、直线一个；二次曲线两个，控制点、终点；三次曲线三个；收口没有
+        points: list<f32>,
+        /// 彩色字形（表情）：轮廓画不出它的颜色，宿主改用 render-text 画
+        colored: bool,
+        /// 横着排时占多宽，1 是一个 em
+        advance: f32,
+    }
+
+    /// 没有自己的 Unicode 码位的字形（接口 1.1 起）：连字、小型大写、花体、竖排用的标点。
+    /// 只有自造字区（U+E000 这些）的码位、又能开特性换出来的也算
+    record font-glyph {
+        glyph: u32,
+        /// 字体里给它起的名字（g.ss01、f_f_i），没有就留空
+        name: string,
+        /// 自造字区的码位，没有是 0
+        code: u32,
+        /// 打哪几个字、开哪个特性能换出它来（「ffi」和 liga，「g」和 ss01），换不出来的都留空
+        text: string,
+        feature: string,
+    }
+
+    /// 一款字体里字符范围（coverage）以外的（接口 1.1 起）
+    record font-glyphs {
+        /// 没有码位的字形，照字形号从小到大，空白的不用列。最多 65535 个
+        extras: list<font-glyph>,
+        /// 每个特性挑一小段它会改的字当样子：（标签，字），挑不出来的不用列
+        examples: list<tuple<string, string>>,
+    }
+
     /// 插件给的预览数据（接口 0.5 起）。和详情面板一样，插件只给数据，宿主来画：预览里的样子和缩略图都由宿主用这份数据画
     variant preview {
         /// 这个文件插件不管（比如 .ai 不是存成 PDF 兼容的）：宿主照常处理，交给下一个插件、内置的解码或者系统
@@ -630,6 +1322,8 @@ interface types {
         /// 正文能重新排的书，宿主用 read-chapter 按章要段落、自己排版（字号、字体、纸由用户挑），翻到哪章要哪章；
         /// 一页一张图的书（漫画、固定版式的画册）给 pages，宿主用 read-book-image 按页要图、一页页翻。缩略图是封面
         book(book),
+        /// 要密码才打得开（接口 1.1 起）：宿主让用户填，再从头调一遍 open-preview，插件用宿主接口的 password 读填的密码
+        password(password-request),
     }
 
     /// 书里的一处（接口 0.29 起）：第几章（从 0 开始，按 book 的 chapters；一页一张图的书是第几页）、
@@ -779,6 +1473,33 @@ interface types {
         anchors: list<string>,
     }
 
+    /// 要画的图（接口 1.1 起），draw-diagram 用
+    record diagram-request {
+        /// 代码块写的语言，小写（```mermaid 是 mermaid），清单 [diagrams] 里声明了的
+        language: string,
+        source: string,
+        /// 放图的地方多宽（CSS 像素）。画得比它宽的，宿主整个缩小
+        width: f32,
+        /// 正文的字体、字号（CSS 像素），图里的字照它排才和正文一样
+        font-family: string,
+        font-size: f32,
+        /// 深色界面
+        dark: bool,
+        /// 正文的颜色、底色、强调色，0xRRGGBB
+        ink: u32,
+        paper: u32,
+        accent: u32,
+    }
+
+    /// 画好的图（接口 1.1 起）
+    record diagram {
+        /// 整张图是一份 SVG。字写成 text，不要用 foreignObject；不能引用外面的文件，最多 8 MB
+        svg: string,
+        /// 画多大（CSS 像素）
+        width: f32,
+        height: f32,
+    }
+
     /// 给一个素材建议的一个标签（接口 0.6 起）
     record tag-suggestion {
         /// 标签名，是写进素材库的数据，不要跟着界面语言变。宿主会去掉首尾的空白；和素材库里已有的标签只差大小写的，
@@ -812,6 +1533,109 @@ interface types {
         score: f32,
         /// 它的标签
         tags: list<string>,
+    }
+
+    /// 视频、音频文件里有什么（接口 1.1 起，见 host.read-media-info）。各种名字都是小写的，没见过的照样给，插件别当错误
+    record media-info {
+        /// 封装：mp4、mov、matroska、webm、mpegts、avi、mxf、mp3、flac、wav……
+        container: string,
+        duration-ms: option<u64>,
+        /// 整个文件平均每秒多少比特
+        bit-rate: option<u64>,
+        /// 放的那条画面。只有声音的是 none（封面图不算）
+        video: option<media-video>,
+        /// 几条声音，没挑过时放的那条排最前。没有声音的是空的
+        audio: list<media-audio>,
+        /// 文件里带着的字幕
+        subtitles: list<media-subtitle>,
+        /// 章节，从头到尾挨着排
+        chapters: list<media-chapter>,
+        /// 文件自己写着的标签：title、artist、creation_time、com.apple.quicktime.model……名字一律小写，值照原样。
+        /// 最多 64 个，一个最多 4096 字节
+        tags: list<tuple<string, string>>,
+    }
+
+    /// 文件里的画面（接口 1.1 起）
+    record media-video {
+        /// 编码：h264、hevc、av1、vp9、prores、mpeg4、mpeg2video……
+        codec: string,
+        /// 编码的档次，照编码标准里的叫法：High、Main 10；ProRes 的 HQ、4444
+        profile: option<string>,
+        /// 封装里写的四个字母的代号，大小写照原样：avc1、hvc1、apch、WMV3。没写字母的（MKV、TS）是 none
+        fourcc: option<string>,
+        /// 显示时的宽高：按像素宽高比拉过、按旋转转过（手机竖着拍的，高比宽大）
+        width: u32,
+        height: u32,
+        /// 存在文件里的宽高：没转、没拉
+        stored-width: u32,
+        stored-height: u32,
+        /// 显示时顺时针转几度：0、90、180、270
+        rotation: u32,
+        /// 一秒几帧，忽快忽慢的是平均数
+        fps: option<f64>,
+        /// 这一条平均每秒多少比特，说不准的是 none（MPEG-TS、大多数 MKV），那时可以拿整个文件的减去声音的
+        bit-rate: option<u64>,
+        /// 每种颜色几位：8、10、12
+        bit-depth: option<u32>,
+        /// 颜色存得比亮度粗多少："4:2:0"、"4:2:2"、"4:4:4"。直接存 RGB 的、灰度的是 none
+        chroma: option<string>,
+        /// 带透明
+        alpha: bool,
+        /// 隔行的
+        interlaced: bool,
+        /// 色域：bt709、bt2020、smpte432（Display P3）……文件里没写的是 none，下面两样也是
+        primaries: option<string>,
+        /// 传递函数：bt709、iec61966-2-1（sRGB）、smpte2084（PQ）、arib-std-b67（HLG）……
+        transfer: option<string>,
+        /// YUV 换成 RGB 的矩阵：bt709、bt2020nc、smpte170m……
+        matrix: option<string>,
+        /// 亮度用满 0–255（电脑录屏、有的手机）。电视那种 16–235 的、没写的是关
+        full-range: bool,
+        /// 是 HDR 的写哪一种："pq"（HDR10 这类）、"hlg"、"dolby-vision"，不是的是 none
+        hdr: option<string>,
+        /// 第一帧的时码，比如 "01:00:00:00"
+        timecode: option<string>,
+    }
+
+    /// 文件里的一条声音（接口 1.1 起）
+    record media-audio {
+        /// 编码：aac、mp3、opus、flac、alac、ac3、eac3、pcm_s16le……
+        codec: string,
+        profile: option<string>,
+        /// 封装里写的四个字母的代号：mp4a、ec-3、sowt。没写字母的是 none
+        fourcc: option<string>,
+        sample-rate: u32,
+        /// 几个声道，5.1 的是 6
+        channels: u32,
+        /// 声道的摆法：mono、stereo、5.1、7.1……文件里没写的是 none
+        layout: option<string>,
+        /// 一个样本几位，只有无损的才有
+        bit-depth: option<u32>,
+        bit-rate: option<u64>,
+        /// 语言，照文件里的写法：eng、chi、zh-Hant
+        language: option<string>,
+        title: option<string>,
+    }
+
+    /// 文件里带着的一条字幕（接口 1.1 起）
+    record media-subtitle {
+        /// 编码：subrip、ass、mov_text、webvtt、hdmv_pgs_subtitle……
+        codec: string,
+        language: option<string>,
+        title: option<string>,
+        /// 是一张张图（蓝光、DVD、电视），不是字
+        picture: bool,
+        /// 只有外语对白、招牌那几句
+        forced: bool,
+        /// 给听不见的人看的，响声也写出来
+        hearing-impaired: bool,
+    }
+
+    /// 一章（接口 1.1 起）
+    record media-chapter {
+        start-ms: u64,
+        end-ms: u64,
+        title: option<string>,
     }
 
     /// 张量里的数（接口 0.7 起，本机推理用）：所有的数一个挨一个排开，最后一维挨着放（行优先），个数等于形状里每一维的乘积。
@@ -1735,7 +2559,7 @@ interface studio {
 }
 
 interface host {
-    use types.{log-level, http-request, http-response, similar-asset, image, tensor, tensor-info};
+    use types.{log-level, http-request, http-response, similar-asset, image, tensor, tensor-info, font-request, system-font, emoji, media-info};
     use studio.{text-block};
 
     /// 只读的文件句柄
@@ -1743,6 +2567,10 @@ interface host {
         size: func() -> u64;
         /// 从 offset 开始最多读 len 字节（单次最多 16 MB）
         read: func(offset: u64, len: u32) -> result<list<u8>, string>;
+        /// 文字文件读成字（接口 1.1 起）：宿主认出是什么编码（UTF-8、GB18030、Big5、Shift JIS、EUC-KR、UTF-16、Windows-1252 这些）
+        /// 换成 UTF-8，用户换过编码的照他换的；开头的 BOM 去掉，换行统一成 \n，读不了的字节换成 �。
+        /// limit 是最多读开头多少字节（切断了的最后一个字不要），0 是整份；整份超过 64 MB 的返回错误
+        text: func(limit: u32) -> result<string, string>;
     }
 
     /// 写到 SOOTY 的日志里
@@ -1808,6 +2636,19 @@ interface host {
     /// 只能读这次交给插件的素材；格式不认识、文件坏了返回错误
     read-image: func(id: string, max-size: u32) -> result<image, string>;
 
+    /// 视频、音频文件里有什么（接口 1.1 起）：宿主用放它的解码程序打开，常见的几十种封装、编码都认，一般几毫秒到几十毫秒，
+    /// 几十 GB 的也只读开头和结尾。只能问这次交给插件的素材。
+    /// ok(none) 是这个文件不是视频、音频，或者坏得打不开，再问也一样；err 是现在问不了（文件不在、解码程序用不了、等太久了），
+    /// 后台分析里返回 retry，下次启动再来
+    read-media-info: func(id: string) -> result<option<media-info>, string>;
+
+    /// 素材在库里转过的方向（接口 1.1 起）：1–8，和 EXIF 的 Orientation 一个写法，1 是没转过。
+    /// 用户转了、方向写不回文件的图（HEIC、WebP、GIF、相机 RAW 这些），原文件不动，SOOTY 看的时候再照它转一下。
+    /// read-image、asset-thumbnail 给的已经是转好的，不用管它；自己用 open-asset 读原文件来解的，照文件里写的方向转正以后，
+    /// 再照它转一下，才和用户看到的一样。问过它的素材，宿主当插件交回来的文件（replaced、从它生成的 new-files）都转好了，不再转。
+    /// 只能问这次交给插件的素材，别的返回 1
+    asset-turn: func(id: string) -> u8;
+
     /// 工作台（接口 0.13 起）：这段字排好以后多宽、多高（画布的单位），和 compose 里画出来的一样。
     /// 要先知道字多长再定别的东西多大时用（比如按字的长短配一块底）
     measure-text: func(block: text-block) -> tuple<f32, f32>;
@@ -1820,11 +2661,30 @@ interface host {
 
     /// 记过的那段字（接口 0.25 起，见 remember）。没记过、过期了、忘了的返回 none
     recall: func(key: string) -> option<string>;
+
+    /// 用户给这个文件填的密码（接口 1.1 起，见 preview 的 password）。没填过返回 none。
+    /// 只在交给插件一个文件的调用里有（open-preview、render-page、read-page 这些）；宿主只记在内存里，不写进素材库
+    password: func() -> option<string>;
+
+    /// 借系统里的一款字体（接口 1.1 起）：文件没带字体、带的字体里没有要写的字时用。宿主按名字、样子、要写的字挑一款，
+    /// 大的字体（中日韩）只交回这些字，所以要先知道写哪些字再来要；一次最多 20000 个字。这台电脑上一个字都写不出来的返回 none
+    find-system-font: func(request: font-request) -> option<system-font>;
+
+    /// 用系统的彩色表情字体画一个表情（接口 1.1 起）。这种字体有几百兆，find-system-font 不借；排版的时候给它留出 advance 那么宽，
+    /// 画的时候把图贴上去。text 是一个表情，可以由好几个字符连成（旗子、带肤色的手、一家人、键帽），size 是字号（像素，1–512），
+    /// 要画多大就照多大要，不用自己放大。系统里没有这种字体、字体里没有这个表情、只有黑白样子的返回 none，照普通的字画
+    draw-emoji: func(text: string, size: u32) -> option<emoji>;
+
+    /// 解一张装在文件里的图（接口 1.1 起）：bytes 是图片文件的内容（最多 64 MB），看内容认格式，认的和 read-image 一样，只是没有相机 RAW。
+    /// 按 EXIF 方向转正过，颜色换成 sRGB，长边缩到不超过 max-size（0 和超过 8192 的都按 8192），只缩小不放大。
+    /// 插件自己解不了的才用它（文档里放的 HEIC、AVIF 照片）：JPEG、PNG 这些自己解更快。
+    /// 认不出来、坏了的，用户给这个文件填过密码的，返回错误
+    decode-image: func(bytes: list<u8>, max-size: u32) -> result<image, string>;
 }
 
 world plugin {
     import host;
-    use types.{asset, asset-patch, image, thumbnail, command-result, size-estimate, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, texture-data, image-area, text-run, text-image, text-line, frame-options, book-block};
+    use types.{asset, asset-patch, image, thumbnail, command-result, size-estimate, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, mesh-extras, model-track, texture-data, image-area, text-run, text-image, shape-run, shaped-text, glyph-outline, font-glyphs, text-line, frame-options, book-block, document, page-content, page-area, column-data, diagram-request, diagram};
     use host.{file};
     use web-types.{web-page, resolved, web-post};
     use studio.{piece, frame, setup, scene};
@@ -1898,16 +2758,43 @@ world plugin {
     /// （缩略图 512，预览 2048 或 4096）：给 encoded 的不用管，宿主自己缩；给 rgba 的长边不要比它大。最多 15 秒
     export read-texture: func(file: borrow<file>, ext: string, texture: u32, max-size: u32) -> result<texture-data, string>;
 
+    /// 能力 preview（接口 1.1 起）：3D 模型从第 first 个网格起的 count 个网格的别的数据，正好 count 个：第二套贴图坐标、骨头、变形。
+    /// 宿主只在用得上时要：材质里有贴图用第二套坐标的，要放动画的。分批和 read-meshes 一样。最多 15 秒
+    export read-mesh-extras: func(file: borrow<file>, ext: string, first: u32, count: u32) -> result<list<mesh-extras>, string>;
+
+    /// 能力 preview（接口 1.1 起）：3D 模型的第 clip 段动画（从 0 开始，按 open-preview 给的顺序）怎么动。用户放到这一段才要。最多 15 秒
+    export read-clip: func(file: borrow<file>, ext: string, clip: u32) -> result<list<model-track>, string>;
+
     /// 能力 preview（接口 0.6 起）：把一张图（open-preview 给的 image）的 area 那一块画出来，area 是 none 时是整张图。
     /// 缩到长边不超过 max-size，宽高比和 area 一样（area 本来就小的照原样给，不放大）。和原图对得上的地方要对得上：
     /// 宿主把放大时要的一块盖在整张图上，错开了会看出来。同一个文件会连着要好几块，解析好的文件可以留在实例里，
     /// 用文件指纹认出来。最多 15 秒
     export render-image: func(file: borrow<file>, ext: string, area: option<image-area>, max-size: u32) -> result<image, string>;
 
+    /// 能力 preview（接口 1.1 起）：和 render-image 一样，画的是第 picture 张（从 0 开始，按 image-info 的 pictures）。
+    /// image-info 给了 pictures 才调，给了就只调它，不调 render-image。最多 15 秒
+    export render-picture: func(file: borrow<file>, ext: string, picture: u32, area: option<image-area>, max-size: u32) -> result<image, string>;
+
+    /// 能力 preview（接口 1.1 起）：render-image、render-picture 给的像素照哪份 ICC 颜色配置，原样交文件里的那份，换成屏幕、
+    /// 缩略图要的颜色由宿主来做。picture 是第几张（从 0 开始，只有一张的是 0），每张打开的时候问一次。空的、出错的当 sRGB。
+    /// 像素一律是红绿蓝，所以只收 RGB 和灰度的配置（灰度的三个数一样）；CMYK 这类插件自己换成 sRGB 或者别的 RGB 再交。最多 15 秒
+    export picture-icc: func(file: borrow<file>, ext: string, picture: u32) -> result<list<u8>, string>;
+
     /// 能力 preview（接口 0.6 起）：用字体画几段字，结果和 runs 一一对应。预览里的样张、字号阶梯一次要一批，字符表一格一段，
     /// 一次最多 1024 段。同一个文件会连着要，解析好的字体可以留在实例里，
     /// 用文件指纹认出来。最多 15 秒
     export render-text: func(file: borrow<file>, ext: string, runs: list<text-run>) -> result<list<text-image>, string>;
+
+    /// 能力 preview（接口 1.1 起）：用字体把几行字排好，结果和 runs 一一对应：每个字用哪个字形、占多宽。宿主照它折行、算多大放得下，
+    /// 再用 glyph-outlines 要轮廓自己画，所以拖着调粗细时一帧要问一次，要快。一次最多 1024 行。最多 15 秒
+    export shape-text: func(file: borrow<file>, ext: string, runs: list<shape-run>) -> result<list<shaped-text>, string>;
+
+    /// 能力 preview（接口 1.1 起）：第 face 款字体调到 variations 这些可变轴的值上，这几个字形的轮廓，结果和 glyphs 一一对应。
+    /// 没有的字形、空格给空的轮廓。一次最多 4096 个。最多 15 秒
+    export glyph-outlines: func(file: borrow<file>, ext: string, face: u32, variations: list<tuple<string, f32>>, glyphs: list<u32>) -> result<list<glyph-outline>, string>;
+
+    /// 能力 preview（接口 1.1 起）：第 face 款字体里没有码位的字形、每个特性的样子。用户翻到字符表、换样子的时候才要。最多 15 秒
+    export list-glyphs: func(file: borrow<file>, ext: string, face: u32) -> result<font-glyphs, string>;
 
     /// 能力 preview（接口 0.28 起）：把一个字体文件（open-preview 给的是 font）转成能装进系统的字体文件，交回整个文件的内容：
     /// TrueType（.ttf）、OpenType（.otf）或者字体集（.ttc），里面的一款款字体和 open-preview 给的对得上。
@@ -1935,6 +2822,34 @@ world plugin {
     /// 给 encoded 的宿主自己解、自己缩，max-size 不用管（书里的 JPEG、PNG、WebP、GIF 原样给最快）；
     /// SVG 这类宿主不会解的画成 rgba，长边不要比 max-size 大。最多 15 秒
     export read-book-image: func(file: borrow<file>, ext: string, src: string, max-size: u32) -> result<texture-data, string>;
+
+    /// 能力 preview（接口 1.1 起）：分页文档的目录、页码。打开以后宿主在后台要一次；没有的给空的。最多 15 秒
+    export read-document: func(file: borrow<file>, ext: string) -> result<document, string>;
+
+    /// 能力 preview（接口 1.1 起）：第 page 页（从 0 开始）上的字、链接、图，用到的字体和颜色。看到这一页、在整份里找字时要，
+    /// 几百页连着要，所以要快；这一页什么都没有就给空的。最多 15 秒
+    export read-page: func(file: borrow<file>, ext: string, page: u32) -> result<page-content, string>;
+
+    /// 能力 preview（接口 1.1 起）：只画第 page 页的一块，这一块的长边画成 max-size 个像素，别的和 render-page 一样。
+    /// 放大以后宿主一块块要看得见的地方，几块拼起来不能有缝：一样的倍数下，同一处画出来要一样。最多 15 秒
+    export render-page-area: func(file: borrow<file>, ext: string, page: u32, area: page-area, max-size: u32) -> result<image, string>;
+
+    /// 能力 preview（接口 1.1 起）：页上的一张图（page-image 的 id）。文件里存着的是 JPEG、PNG、WebP 就原样给（encoded），
+    /// max-size 不用管；别的解成像素给（rgba），长边不超过 max-size。max-size 是 0 的是用户要把它存成素材：文件里存着什么就原样给什么
+    /// （encoded，GIF、TIFF、HEIC、AVIF、SVG、PDF 也行），没有现成的才给原图那么大的像素。最多 15 秒
+    export read-page-image: func(file: borrow<file>, ext: string, id: string, max-size: u32) -> result<texture-data, string>;
+
+    /// 能力 preview（接口 1.1 起）：把浮在格子上面的第 object 样东西（sheet 的 objects，从 0 开始）画成图，长边不超过 max-size，
+    /// 没画到的地方透明。图片存着的是 JPEG、PNG、WebP 就原样给。最多 15 秒
+    export render-sheet-object: func(file: borrow<file>, ext: string, sheet: u32, object: u32, max-size: u32) -> result<texture-data, string>;
+
+    /// 能力 preview（接口 1.1 起）：成列地读一大块格子的字和数，一列一个，不带样式，后面几列全是空的能不给。
+    /// 整张表里找字、排序、筛选、算合计时用，一次最多 100 万格，要快。最多 15 秒
+    export read-columns: func(file: borrow<file>, ext: string, sheet: u32, range: cell-range) -> result<list<column-data>, string>;
+
+    /// 能力 diagrams（接口 1.1 起）：清单 [diagrams] 里声明了语言的，把 Markdown 里这种语言的代码块画成图。
+    /// 源码写错了返回错误（按界面语言写，说第几行），宿主显示源码和这句话。最多 5 秒
+    export draw-diagram: func(request: diagram-request) -> result<diagram, string>;
 
     /// 能力 resolver（接口 0.12 起）：认出这个网页上的视频、图片，交回下载地址。用户把网址交给 SOOTY 时，
     /// 宿主按清单 [resolver] 挑插件调它。插件只认网页、问网站要地址，不下载文件：文件由宿主下载、合成、导入。

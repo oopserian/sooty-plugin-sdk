@@ -1,5 +1,5 @@
 // SOOTY · Copyright (c) 2026 Erian (oopserian) · MIT 许可证，见 LICENSE
-//! SOOTY 插件 SDK（插件接口 1.0）。
+//! SOOTY 插件 SDK（插件接口 1.1）。
 //!
 //! 一个插件就是一个编译到 `wasm32-wasip2` 的 Rust cdylib，加一个 `sooty-plugin.toml` 清单。
 //! 实现 [`Plugin`] 里你需要的方法（其余用默认实现），再调用 [`register_plugin!`]：
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 编译：`cargo build --release --target wasm32-wasip2`，把生成的 `.wasm` 改名为 `plugin.wasm`，
-//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "1.0"`。
+//! 和清单一起放进 SOOTY 的插件目录。清单里写 `api = "1.1"`。
 //!
 //! 界面语言：清单里的名字、说明用 `[i18n.<语言>]` 翻译（见 PLUGINS.md）；
 //! 插件返回给用户看的提示按 [`is_chinese`]、[`tr`] 写。写进素材库的标签、字段值是用户的数据，别跟着界面语言变。
@@ -42,11 +42,16 @@ pub mod bindings {
 }
 
 pub use bindings::sooty::plugin::types::{
-    Align, AlphaMode, Animation, AssetSuggestions, Book, BookAlign, BookBlock, BookBlockKind, BookChapter, BookImage, BookLink, BookPlace, BookSpan, BookStyle,
-    BookTableRow, BookTocEntry, Cell, CellKind, CellRange, CellStyle, Chart, ColorSwap, FontAxis, FontFace, FontFeature, FontInstance,
-    FrameOptions, HttpRequest, HttpResponse, Image, ImageArea, ImageInfo, Instance, LogLevel, Material, Mesh, MeshInfo, Model, NewFile, Page, Preview, Region, ReplacedFile,
-    Series, Sheet, SimilarAsset, SizeEstimate, SuggestResult, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextImage, TextLine, TextRun, TextureData,
-    TextureInfo, TextureRef, Topology, Wrap,
+    Align, AlphaMode, Animation, Anisotropy, AssetSuggestions, Book, BookAlign, BookBlock, BookBlockKind, BookChapter, BookImage, BookLink, BookPlace,
+    BookSpan, BookStyle, BookTableRow, BookTocEntry, BorderStyle, Cell, CellBar, CellBorder, CellBorders, CellIcon, CellKind, CellRange, CellRun,
+    CellStyle, Chart, Clearcoat, ColorSwap, ColumnData, Diagram, DiagramRequest, DiffuseTransmission, Document, Emoji, FontAxis, FontFace,
+    FontFeature, FontGlyph, FontGlyphs, FontInstance, FontRequest, FrameOptions, GlyphOutline, HttpRequest, HttpResponse, Image, ImageArea, ImageInfo,
+    Instance, Interpolation, Iridescence, LineRange, LogLevel, Material, MediaAudio, MediaChapter, MediaInfo, MediaSubtitle, MediaVideo, Mesh,
+    MeshExtras, MeshInfo, Model, ModelClip, ModelNode, ModelSkin, ModelTrack, Morph, NewFile, Page, PageArea, PageColor, PageContent, PageFont,
+    PageImage, PageLink, PagePlace, PageRun, PageTarget, PageTocEntry, PasswordRequest, Picture, Preview, Region, ReplacedFile, RowHeight, Series,
+    ShapedCluster, ShapedGlyph, ShapedText, ShapeRun, Sheen, Sheet, SheetObject, SheetObjectKind, SimilarAsset, SizeEstimate, Specular, SuggestResult,
+    SystemFont, TagSuggestion, Tensor, TensorData, TensorInfo, TensorType, TextBreak, TextImage, TextLine, TextRun, TextureData, TextureInfo,
+    TextureRef, Topology, TrackPath, Transmission, UpAxis, VerticalAlign, Volume, Wrap,
 };
 pub use bindings::sooty::plugin::web_types::{
     BlockKind, Download, MediaSource, PageGlobal, Resolved, SpanKind, SplitStreams, TextSpan, WebAuthor, WebBlock, WebMedia, WebPage, WebPost, WebQuote, WebStat,
@@ -108,7 +113,8 @@ pub trait Plugin {
     /// 表格（接口 0.6 起）返回有哪些工作表（[`Preview::Sheets`]，用 [`sheet`] 构造），宿主再用
     /// [`read_cells`](Plugin::read_cells) 一块块读单元格；
     /// 图片（接口 0.6 起，PSD 这类宿主自己不会解的格式）返回原图多大（[`Preview::Image`]，用 [`image_info`] 建），宿主再用
-    /// [`render_image`](Plugin::render_image) 按显示的大小要图；
+    /// [`render_image`](Plugin::render_image) 按显示的大小要图；一个文件里有好几张图的（接口 1.1 起）用 [`image_pictures`] 建，
+    /// 宿主用 [`render_picture`](Plugin::render_picture) 要图；
     /// 字体（接口 0.6 起）返回文件里有哪几款字体（[`Preview::Font`]，用 [`font_face`] 构造），宿主再用
     /// [`render_text`](Plugin::render_text) 要画好的字；
     /// 长页（接口 0.9 起，存下来的网页这类）返回一张很长的图从上到下切成的段（[`Preview::LongPage`]，每段用 [`page`] 建，宽都一样），
@@ -124,6 +130,33 @@ pub trait Plugin {
     /// 同一个文件会一页页连着要：解析好的文档可以留在 `thread_local!` 里，用 [`fingerprint`] 认出是不是同一个文件。最多 15 秒
     fn render_page(_file: &File, _ext: &str, _page: u32, _max_size: u32) -> Result<Image, String> {
         Err(tr("这个插件不预览文件", "This plugin doesn't preview files").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：分页文档的目录、页码（[`Document`]），打开以后宿主在后台要一次。没有就照默认的给空的。最多 15 秒
+    fn read_document(_file: &File, _ext: &str) -> Result<Document, String> {
+        Ok(Document { toc: Vec::new(), labels: Vec::new(), rtl: false })
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：分页文档第 `page` 页（从 0 开始）上的字、链接、图，用到的字体和颜色（[`PageContent`]，
+    /// 用 [`page_content`] 建）。字按画的先后一段段给，不用补空格、换行，也不用管分栏，宿主照位置连。找字、选字、复制、点链接都靠它。
+    /// 在整份里找字时几百页连着要，所以要快。最多 15 秒
+    fn read_page(_file: &File, _ext: &str, _page: u32) -> Result<PageContent, String> {
+        Ok(page_content())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：只画第 `page` 页的一块，这一块的长边画成 `max_size` 个像素，别的和
+    /// [`render_page`](Plugin::render_page) 一样。放大以后宿主一块块要看得见的地方。默认报错，宿主就改用 `render_page` 整页地要，
+    /// 放得很大会糊。最多 15 秒
+    fn render_page_area(_file: &File, _ext: &str, _page: u32, _area: PageArea, _max_size: u32) -> Result<Image, String> {
+        Err(tr("这个插件不单独画一块", "This plugin doesn't draw parts of a page").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：页上的一张图（[`PageImage::id`]）。文件里存着的是 JPEG、PNG、WebP 就原样给
+    /// （[`TextureData::Encoded`]），`max_size` 不用管；别的解成像素给（[`TextureData::Rgba`]），长边不超过 `max_size`。
+    /// `max_size` 是 0 的是用户要把它存成素材：文件里存着什么就原样给什么（GIF、TIFF、HEIC、AVIF、SVG、PDF 也行），
+    /// 没有现成的才给原图那么大的像素。最多 15 秒
+    fn read_page_image(_file: &File, _ext: &str, _id: &str, _max_size: u32) -> Result<TextureData, String> {
+        Err(tr("这个插件不取文档里的图", "This plugin doesn't extract images").into())
     }
 
     /// 能力 `[preview]`（接口 0.9 起）：长页的第 `segment` 段（从 0 开始）的图。存着的是 JPEG、PNG、WebP 就原样给
@@ -144,6 +177,47 @@ pub trait Plugin {
     /// （[`TextureData::Encoded`]），宿主来解、来缩；SVG 这类画成像素给（[`TextureData::Rgba`]），长边不要比 `max_size` 大。最多 15 秒
     fn read_book_image(_file: &File, _ext: &str, _src: &str, _max_size: u32) -> Result<TextureData, String> {
         Err(tr("这个插件不预览书", "This plugin doesn't preview books").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：把浮在格子上面的第 `object` 样东西（[`Sheet::objects`]，从 0 开始）画成图，长边不超过 `max_size`，
+    /// 没画到的地方透明。图片存着的是 JPEG、PNG、WebP 就原样给（[`TextureData::Encoded`]）。最多 15 秒
+    fn render_sheet_object(_file: &File, _ext: &str, _sheet: u32, _object: u32, _max_size: u32) -> Result<TextureData, String> {
+        Err(tr("这个插件不画图表和图片", "This plugin doesn't draw charts or pictures").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：成列地读一大块格子的字和数，一列一个（[`ColumnData`]，用 [`column_data`] 建），不带样式。
+    /// 后面全是空的几行、几列能不给。整张表里找字、排序、筛选、算合计时用，一次最多 100 万格。
+    /// 默认照 [`read_cells`](Plugin::read_cells) 一块块读出来再拼，格子多的表自己写一个快得多。最多 15 秒
+    fn read_columns(file: &File, ext: &str, sheet: u32, range: CellRange) -> Result<Vec<ColumnData>, String> {
+        let mut out: Vec<ColumnData> = (0..range.columns).map(|_| column_data()).collect();
+        // read-cells 一次最多 4096 格
+        let rows = (4096 / range.columns.clamp(1, 4096)).max(1);
+        let columns = range.columns.min(4096);
+        for column in (0..range.columns).step_by(columns.max(1) as usize) {
+            for row in (0..range.rows).step_by(rows as usize) {
+                let part = CellRange {
+                    row: range.row + row,
+                    column: range.column + column,
+                    rows: rows.min(range.rows - row),
+                    columns: columns.min(range.columns - column),
+                };
+                let cells = Self::read_cells(file, ext, sheet, part)?;
+                for (r, line) in cells.iter().take(part.rows as usize).enumerate() {
+                    for (c, cell) in line.iter().take(part.columns as usize).enumerate().filter(|(_, c)| !c.text.is_empty()) {
+                        let out = &mut out[column as usize + c];
+                        out.pad(row as usize + r);
+                        out.push_cell(&cell.text, cell.number, cell.kind);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 能力 `[diagrams]`（接口 1.1 起）：把 Markdown 里清单声明了的语言的代码块画成图（一份 SVG）。源码写错了返回错误，
+    /// 按界面语言写、说第几行，宿主显示源码和这句话。最多 5 秒
+    fn draw_diagram(request: DiagramRequest) -> Result<Diagram, String> {
+        Err(tr(format!("画不了 {}", request.language), format!("Can't draw {}", request.language)))
     }
 
     /// 能力 `[preview]`（接口 0.6 起）：把动画的第 `frame` 帧（从 0 开始）画成一整张图：前面的帧按格式的规则叠好以后，
@@ -191,6 +265,18 @@ pub trait Plugin {
         Err(tr("这个插件不预览 3D 模型", "This plugin doesn't preview 3D models").into())
     }
 
+    /// 能力 `[preview]`（接口 1.1 起）：3D 模型从第 `first` 个网格起的 `count` 个网格的别的数据（用 [`mesh_extras`] 构造），正好 `count` 个：
+    /// 第二套贴图坐标、骨头、变形。宿主只在用得上时要，分批和 [`read_meshes`](Plugin::read_meshes) 一样。最多 15 秒
+    fn read_mesh_extras(_file: &File, _ext: &str, _first: u32, _count: u32) -> Result<Vec<MeshExtras>, String> {
+        Err(tr("这个插件不放 3D 模型的动画", "This plugin doesn't play 3D animations").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：3D 模型的第 `clip` 段动画（[`Model::clip`] 加的顺序）怎么动，一条条轨道用 [`model_track`] 构造。
+    /// 用户放到这一段才要。最多 15 秒
+    fn read_clip(_file: &File, _ext: &str, _clip: u32) -> Result<Vec<ModelTrack>, String> {
+        Err(tr("这个插件不放 3D 模型的动画", "This plugin doesn't play 3D animations").into())
+    }
+
     /// 能力 `[preview]`（接口 0.6 起）：把图片 `area` 那一块（None 是整张图，伸出原图的部分不算）缩到长边不超过 `max_size`，
     /// 透明的地方留透明。只缩小不放大：那一块比 `max_size` 小就给原图的像素。缩略图要整张图的 480 像素；
     /// 预览按显示的大小要整张图（最多 4096），放大以后只要看得见的那一块。同一个文件会连着要：
@@ -199,11 +285,43 @@ pub trait Plugin {
         Err(tr("这个插件不预览图片", "This plugin doesn't preview images").into())
     }
 
+    /// 能力 `[preview]`（接口 1.1 起）：和 [`render_image`](Plugin::render_image) 一样，画的是第 `picture` 张（从 0 开始，
+    /// 按 [`ImageInfo::pictures`]）。一个文件里有好几张图、[`open_preview`](Plugin::open_preview) 给了 `pictures` 的才要写。最多 15 秒
+    fn render_picture(_file: &File, _ext: &str, _picture: u32, _area: Option<ImageArea>, _max_size: u32) -> Result<Image, String> {
+        Err(tr("这个文件里只有一张图", "This file has only one picture").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：[`render_image`](Plugin::render_image)、[`render_picture`](Plugin::render_picture)
+    /// 给的像素照哪份 ICC 颜色配置，原样交文件里的那份，换成屏幕、缩略图要的颜色由宿主来做。`picture` 是第几张（只有一张的是 0），
+    /// 每张打开的时候问一次。空的是 sRGB，都是 sRGB 的不用写。只收 RGB 和灰度的配置，CMYK 这类自己换成 sRGB 或者别的 RGB 再交。最多 15 秒
+    fn picture_icc(_file: &File, _ext: &str, _picture: u32) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+
     /// 能力 `[preview]`（接口 0.6 起）：用 [`Preview::Font`] 里的第 `run.face` 款字体画几段字，结果和 `runs` 一一对应：
     /// 透明底，字是 `run.color` 的颜色（彩色字形照字体自己的颜色），再说清楚排版框在图里的哪里、基线在哪（见 [`TextImage`]）。
     /// 宿主一次最多要 1024 段（字符表一格一段），同一个文件会连着要：解析好的字体留在 `thread_local!` 里，用 [`fingerprint`] 认出来。最多 15 秒
     fn render_text(_file: &File, _ext: &str, _runs: Vec<TextRun>) -> Result<Vec<TextImage>, String> {
         Err(tr("这个插件不预览字体", "This plugin doesn't preview fonts").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：把几行字排好，结果和 `runs` 一一对应：每个字用哪个字形、占多宽（见 [`ShapedText`]）。
+    /// 宿主照它折行、算多大放得下，再用 [`glyph_outlines`](Plugin::glyph_outlines) 要轮廓自己画，字才能跟着手变粗变细。
+    /// 拖着调的时候一帧要问一次，要快。没写它的字体插件，宿主只用 [`render_text`](Plugin::render_text) 画样张。最多 15 秒
+    fn shape_text(_file: &File, _ext: &str, _runs: Vec<ShapeRun>) -> Result<Vec<ShapedText>, String> {
+        Err(tr("这个插件不排字", "This plugin doesn't shape text").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：第 `face` 款字体调到 `variations` 这些可变轴的值上，这几个字形的轮廓（用 [`glyph_outline`] 建），
+    /// 和 `glyphs` 一一对应，没有的字形、空格给空的。一次最多 4096 个，最多 15 秒
+    fn glyph_outlines(_file: &File, _ext: &str, _face: u32, _variations: Vec<(String, f32)>, _glyphs: Vec<u32>) -> Result<Vec<GlyphOutline>, String> {
+        Err(tr("这个插件不给字形的轮廓", "This plugin doesn't provide glyph outlines").into())
+    }
+
+    /// 能力 `[preview]`（接口 1.1 起）：第 `face` 款字体里没有码位的字形（连字、小型大写、花体这些），每个特性挑一小段字当样子。
+    /// 用户翻到字符表、换样子的时候才要。最多 15 秒
+    fn list_glyphs(_file: &File, _ext: &str, _face: u32) -> Result<FontGlyphs, String> {
+        Err(tr("这个插件不列字形", "This plugin doesn't list glyphs").into())
     }
 
     /// 能力 `[preview]`（接口 0.28 起）：用户点了「安装」，把这个字体文件转成能装进系统的字体文件，交回整个文件的内容：
@@ -371,6 +489,21 @@ macro_rules! register_plugin {
                 ) -> ::core::result::Result<$crate::TextureData, ::std::string::String> {
                     <$t as $crate::Plugin>::read_texture(file, &ext, texture, max_size)
                 }
+                fn read_mesh_extras(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    first: u32,
+                    count: u32,
+                ) -> ::core::result::Result<::std::vec::Vec<$crate::MeshExtras>, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_mesh_extras(file, &ext, first, count)
+                }
+                fn read_clip(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    clip: u32,
+                ) -> ::core::result::Result<::std::vec::Vec<$crate::ModelTrack>, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_clip(file, &ext, clip)
+                }
                 fn render_image(
                     file: &$crate::File,
                     ext: ::std::string::String,
@@ -379,12 +512,51 @@ macro_rules! register_plugin {
                 ) -> ::core::result::Result<$crate::Image, ::std::string::String> {
                     <$t as $crate::Plugin>::render_image(file, &ext, area, max_size)
                 }
+                fn render_picture(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    picture: u32,
+                    area: ::core::option::Option<$crate::ImageArea>,
+                    max_size: u32,
+                ) -> ::core::result::Result<$crate::Image, ::std::string::String> {
+                    <$t as $crate::Plugin>::render_picture(file, &ext, picture, area, max_size)
+                }
+                fn picture_icc(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    picture: u32,
+                ) -> ::core::result::Result<::std::vec::Vec<u8>, ::std::string::String> {
+                    <$t as $crate::Plugin>::picture_icc(file, &ext, picture)
+                }
                 fn render_text(
                     file: &$crate::File,
                     ext: ::std::string::String,
                     runs: ::std::vec::Vec<$crate::TextRun>,
                 ) -> ::core::result::Result<::std::vec::Vec<$crate::TextImage>, ::std::string::String> {
                     <$t as $crate::Plugin>::render_text(file, &ext, runs)
+                }
+                fn shape_text(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    runs: ::std::vec::Vec<$crate::ShapeRun>,
+                ) -> ::core::result::Result<::std::vec::Vec<$crate::ShapedText>, ::std::string::String> {
+                    <$t as $crate::Plugin>::shape_text(file, &ext, runs)
+                }
+                fn glyph_outlines(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    face: u32,
+                    variations: ::std::vec::Vec<(::std::string::String, f32)>,
+                    glyphs: ::std::vec::Vec<u32>,
+                ) -> ::core::result::Result<::std::vec::Vec<$crate::GlyphOutline>, ::std::string::String> {
+                    <$t as $crate::Plugin>::glyph_outlines(file, &ext, face, variations, glyphs)
+                }
+                fn list_glyphs(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    face: u32,
+                ) -> ::core::result::Result<$crate::FontGlyphs, ::std::string::String> {
+                    <$t as $crate::Plugin>::list_glyphs(file, &ext, face)
                 }
                 fn font_file(file: &$crate::File, ext: ::std::string::String) -> ::core::result::Result<::std::vec::Vec<u8>, ::std::string::String> {
                     <$t as $crate::Plugin>::font_file(file, &ext)
@@ -416,6 +588,56 @@ macro_rules! register_plugin {
                     max_size: u32,
                 ) -> ::core::result::Result<$crate::TextureData, ::std::string::String> {
                     <$t as $crate::Plugin>::read_book_image(file, &ext, &src, max_size)
+                }
+                fn read_document(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                ) -> ::core::result::Result<$crate::Document, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_document(file, &ext)
+                }
+                fn read_page(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    page: u32,
+                ) -> ::core::result::Result<$crate::PageContent, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_page(file, &ext, page)
+                }
+                fn render_page_area(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    page: u32,
+                    area: $crate::PageArea,
+                    max_size: u32,
+                ) -> ::core::result::Result<$crate::Image, ::std::string::String> {
+                    <$t as $crate::Plugin>::render_page_area(file, &ext, page, area, max_size)
+                }
+                fn read_page_image(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    id: ::std::string::String,
+                    max_size: u32,
+                ) -> ::core::result::Result<$crate::TextureData, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_page_image(file, &ext, &id, max_size)
+                }
+                fn render_sheet_object(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    sheet: u32,
+                    object: u32,
+                    max_size: u32,
+                ) -> ::core::result::Result<$crate::TextureData, ::std::string::String> {
+                    <$t as $crate::Plugin>::render_sheet_object(file, &ext, sheet, object, max_size)
+                }
+                fn read_columns(
+                    file: &$crate::File,
+                    ext: ::std::string::String,
+                    sheet: u32,
+                    range: $crate::CellRange,
+                ) -> ::core::result::Result<::std::vec::Vec<$crate::ColumnData>, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_columns(file, &ext, sheet, range)
+                }
+                fn draw_diagram(request: $crate::DiagramRequest) -> ::core::result::Result<$crate::Diagram, ::std::string::String> {
+                    <$t as $crate::Plugin>::draw_diagram(request)
                 }
                 fn resolve(page: $crate::WebPage) -> ::core::result::Result<$crate::Resolved, ::std::string::String> {
                     <$t as $crate::Plugin>::resolve(page)
@@ -482,7 +704,7 @@ pub fn unknown_panel(panel: &str) -> String {
     tr(format!("未知面板 {panel}"), format!("Unknown panel {panel}"))
 }
 
-/// 读完整个文件
+/// 读完整个文件。要的是文字的用 `file.text(0)`（接口 1.1 起）：什么编码 SOOTY 认好了，交来的是 UTF-8
 pub fn read_all(file: &File) -> Result<Vec<u8>, String> {
     let size = file.size();
     let mut out = Vec::with_capacity(size as usize);
@@ -569,6 +791,46 @@ pub fn forget(key: &str) {
     let _ = remember(key, "", 0);
 }
 
+/// 用户给这个文件填的密码（接口 1.1 起）：文件要密码时 [`Plugin::open_preview`] 返回 [`Preview::Password`]（用 [`needs_password`] 建），
+/// 宿主问过用户再从头调一遍，这时就读得到。没填过是 None
+pub fn password() -> Option<String> {
+    bindings::sooty::plugin::host::password()
+}
+
+/// 借系统里的一款字体（接口 1.1 起）：文件没带字体、带的字体里没有要写的字时用。大的字体（中日韩）只交回 `request.text` 里那些字，
+/// 所以先读一遍要写哪些字再来要。交回来的那款里没有的字，拿剩下的再要一次。这台电脑上一个字都写不出来的是 None
+///
+/// ```ignore
+/// let font = find_system_font(&font_request("SimSun", "没带字体的中文"));
+/// ```
+pub fn find_system_font(request: &FontRequest) -> Option<SystemFont> {
+    bindings::sooty::plugin::host::find_system_font(request)
+}
+
+/// 用系统的彩色表情字体画一个表情（接口 1.1 起），字号 `size` 个像素（1–512）。`text` 是一个表情，可以由好几个字符连成（旗子、一家人）。
+/// 系统里没有这种字体、没有这个表情、只有黑白样子的是 None，照普通的字画
+///
+/// ```ignore
+/// if let Some(e) = draw_emoji("👨‍👩‍👧", 48) {
+///     // 笔在 (x, y)（y 是基线）：图贴在 (x + e.x, y + e.y)，下一个字从 x + e.advance 开始
+/// }
+/// ```
+pub fn draw_emoji(text: &str, size: u32) -> Option<Emoji> {
+    bindings::sooty::plugin::host::draw_emoji(text, size)
+}
+
+/// 解一张装在文件里的图（接口 1.1 起）：`bytes` 是图片文件的内容（最多 64 MB），看内容认格式，认的和 [`read_image`] 一样，只是没有相机 RAW。
+/// 按 EXIF 方向转正过，颜色换成 sRGB，长边缩到不超过 `max_size`（0 是 8192），只缩小不放大。
+/// 插件自己解不了的才用它（文档里放的 HEIC、AVIF 照片）：JPEG、PNG 这些自己解更快。
+/// 认不出来、坏了的，用户给这个文件填过密码的，返回错误
+///
+/// ```ignore
+/// let photo = decode_image(&heic, 2048)?;
+/// ```
+pub fn decode_image(bytes: &[u8], max_size: u32) -> Result<Image, String> {
+    bindings::sooty::plugin::host::decode_image(bytes, max_size)
+}
+
 /// 发 HTTP 请求。清单里要有 `[network]`，用户允许后才能用
 pub fn http_fetch(request: HttpRequest) -> Result<HttpResponse, String> {
     bindings::sooty::plugin::host::http_fetch(&request)
@@ -625,6 +887,28 @@ pub fn load_model(id: &str) -> Result<OnnxModel, String> {
 /// 宿主用和预览一样的解码（JPEG、PNG、TIFF、WebP、HEIC、相机 RAW 这些），只能读这次交给插件的素材
 pub fn read_image(id: &str, max_size: u32) -> Result<Image, String> {
     bindings::sooty::plugin::host::read_image(id, max_size)
+}
+
+/// 视频、音频文件里有什么（接口 1.1 起）：封装，每条轨的编码、帧率、码率、色彩、声道，字幕、章节、标签，插件不用自己拆封装。
+/// 只能问这次交给插件的素材。`Ok(None)` 是这个文件不是视频、音频，或者坏得打不开；`Err` 是现在问不了
+/// （文件不在、解码程序用不了），后台分析里返回 [`Analysis::Retry`]，下次启动再来
+pub fn read_media_info(id: &str) -> Result<Option<MediaInfo>, String> {
+    bindings::sooty::plugin::host::read_media_info(id)
+}
+
+impl MediaInfo {
+    /// 文件自己写着的标签，名字小写，比如 `tag("com.apple.quicktime.model")`
+    pub fn tag(&self, name: &str) -> Option<&str> {
+        self.tags.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// 素材在库里转过的方向（接口 1.1 起）：1–8，和 EXIF 的 Orientation 一个写法，1 是没转过。用户转了、方向写不回文件的图
+/// （HEIC、WebP、GIF、相机 RAW 这些），原文件不动，SOOTY 看的时候再照它转一下。[`read_image`] 给的已经转好了；
+/// 自己用 [`open_asset`] 读原文件来解的，照文件里写的方向转正以后，再照它转一下，才和用户看到的一样。
+/// 问过它的素材，宿主当插件交回来的文件都转好了，不再转
+pub fn asset_turn(id: &str) -> u8 {
+    bindings::sooty::plugin::host::asset_turn(id)
 }
 
 impl Tensor {
@@ -817,6 +1101,86 @@ pub fn page(width: f32, height: f32) -> Page {
     Page { width, height }
 }
 
+/// 这个文件要密码（接口 1.1 起）：[`Plugin::open_preview`] 里返回它，宿主让用户填。[`password`] 读得到密码、但打不开的，`wrong` 写 true
+pub fn needs_password(wrong: bool) -> Preview {
+    Preview::Password(PasswordRequest { wrong })
+}
+
+/// 要一款常规粗细的字体（[`find_system_font`] 里用，接口 1.1 起）：`name` 照文件里写的，`text` 是要写的字。粗体、斜体这些照字段填
+pub fn font_request(name: impl Into<String>, text: impl Into<String>) -> FontRequest {
+    FontRequest { name: name.into(), weight: 400, italic: false, serif: false, monospace: false, text: text.into(), language: String::new() }
+}
+
+/// 一页上的东西，先是空的（[`Plugin::read_page`] 里用，接口 1.1 起）：用 [`PageContent::push`] 一段段加字，别的照字段填
+pub fn page_content() -> PageContent {
+    PageContent { text: String::new(), spans: Vec::new(), runs: Vec::new(), fonts: Vec::new(), colors: Vec::new(), images: Vec::new(), links: Vec::new() }
+}
+
+impl PageContent {
+    /// 加一段字：`run` 用 [`page_run`] 建（`length` 不用填），`spans` 是每个字（`char`）沿着基线从哪到哪，离起点多远。
+    /// 少给的字当成没有宽，多给的不要。空的字只有后面换行、换格时才加（空的一段、空的一格）
+    pub fn push(&mut self, text: &str, spans: impl IntoIterator<Item = [f32; 2]>, mut run: PageRun) {
+        let (mut spans, mut last) = (spans.into_iter(), 0.0);
+        run.length = 0;
+        for _ in text.chars() {
+            let [a, b] = spans.next().unwrap_or([last, last]);
+            last = b;
+            self.spans.extend([a, b]);
+            run.length += 1;
+        }
+        if run.length > 0 || matches!(run.after, TextBreak::Line | TextBreak::Paragraph | TextBreak::Cell) {
+            self.text.push_str(text);
+            self.runs.push(run);
+        }
+    }
+}
+
+/// 从 `(x, y)` 往右横着写、`size` 那么大的一段黑字（[`PageContent::push`] 里用，接口 1.1 起），别的照字段改
+pub fn page_run(x: f32, y: f32, size: f32) -> PageRun {
+    PageRun { length: 0, x, y, dx: 1.0, dy: 0.0, size, font: u32::MAX, color: 0, vertical: false, hidden: false, after: TextBreak::Unknown }
+}
+
+/// 空的一列（[`Plugin::read_columns`] 里用，接口 1.1 起），用 [`ColumnData::push`] 一格格往下加
+pub fn column_data() -> ColumnData {
+    ColumnData { text: String::new(), ends: Vec::new(), numbers: Vec::new(), kinds: Vec::new() }
+}
+
+impl ColumnData {
+    /// 加一格：显示的字，和它的数（不是数的给 None）。有数的当数字，没有数、有字的当文字；日期、逻辑值、错误用 [`push_cell`](Self::push_cell)
+    pub fn push(&mut self, text: &str, number: Option<f64>) {
+        let kind = match (number, text) {
+            (Some(_), _) => CellKind::Number,
+            (None, "") => CellKind::Empty,
+            (None, _) => CellKind::Text,
+        };
+        self.push_cell(text, number, kind);
+    }
+
+    /// 加一格，说清楚它是什么类型
+    pub fn push_cell(&mut self, text: &str, number: Option<f64>, kind: CellKind) {
+        self.text.push_str(text);
+        self.ends.push(self.text.len() as u32);
+        self.numbers.push(number.unwrap_or(f64::NAN));
+        self.kinds.push(kind);
+    }
+
+    /// 补上空格子，补到一共 `rows` 格：隔着好多空行才有下一格的，先补到那一行再加。已经有这么多的不动
+    ///
+    /// ```ignore
+    /// for cell in cells {
+    ///     column.pad((cell.row - range.row) as usize);
+    ///     column.push(&cell.text, cell.number);
+    /// }
+    /// ```
+    pub fn pad(&mut self, rows: usize) {
+        if rows > self.ends.len() {
+            self.ends.resize(rows, self.text.len() as u32);
+            self.numbers.resize(rows, f64::NAN);
+            self.kinds.resize(rows, CellKind::Empty);
+        }
+    }
+}
+
 /// 一本书（[`Preview::Book`] 里用，接口 0.29 起）：书名和有几章（每章的名字、大约多少字）。别的（作者、语言、目录、插图、封面）
 /// 照字段直接填；一页一张图的书（漫画）不给 `chapters`，给 [`Book::pages`]
 ///
@@ -918,13 +1282,55 @@ impl Animation {
     }
 }
 
-/// 一张图有多大（[`Preview::Image`] 里用，接口 0.6 起）：原图的宽、高（像素）
+/// 一张图有多大（[`Preview::Image`] 里用，接口 0.6 起）：原图的宽、高（像素）。
+/// 文件不完整的用 `.truncated()` 加上（接口 1.1 起）
 ///
 /// ```ignore
 /// Ok(Preview::Image(image_info(6000, 4000)))
 /// ```
 pub fn image_info(width: u32, height: u32) -> ImageInfo {
-    ImageInfo { width, height }
+    ImageInfo { width, height, profile: String::new(), pictures: Vec::new(), first: 0, truncated: false }
+}
+
+/// 一个文件里有好几张图（[`Preview::Image`] 里用，接口 1.1 起）：图标的各种尺寸、一层层分开存的。按给人看的顺序，每张用 [`picture`] 建，
+/// 先看第 `first` 张（从 0 开始）。宿主用 [`render_picture`](Plugin::render_picture) 要图。空的当 0 × 0，宿主不收
+///
+/// ```ignore
+/// Ok(Preview::Image(image_pictures(vec![picture("32 × 32", 32, 32), picture("16 × 16", 16, 16)], 0)))
+/// ```
+pub fn image_pictures(pictures: Vec<Picture>, first: u32) -> ImageInfo {
+    let mut info = image_info(0, 0);
+    if let Some(p) = pictures.get(first as usize) {
+        (info.width, info.height, info.profile) = (p.width, p.height, p.profile.clone());
+    }
+    ImageInfo { pictures, first, ..info }
+}
+
+impl ImageInfo {
+    /// 图带着的颜色配置叫什么（接口 1.1 起），写在详情面板上。不写的照 [`picture_icc`](Plugin::picture_icc) 给的认；
+    /// 像素已经换成别的颜色才交出来的（CMYK、16 位的大色域）写上原来那份的名字，如「CMYK」
+    pub fn profile(mut self, name: impl Into<String>) -> Self {
+        self.profile = name.into();
+        self
+    }
+    /// 文件不完整（接口 1.1 起）：读得出来的照常画，没有的地方留透明
+    pub fn truncated(mut self) -> Self {
+        self.truncated = true;
+        self
+    }
+}
+
+/// 一个文件里的一张图（[`image_pictures`] 里用，接口 1.1 起）：给人看的名字、宽、高（像素）
+pub fn picture(name: impl Into<String>, width: u32, height: u32) -> Picture {
+    Picture { name: name.into(), width, height, profile: String::new() }
+}
+
+impl Picture {
+    /// 图带着的颜色配置叫什么，和 [`ImageInfo::profile`] 一样
+    pub fn profile(mut self, name: impl Into<String>) -> Self {
+        self.profile = name.into();
+        self
+    }
 }
 
 impl ImageArea {
@@ -939,7 +1345,23 @@ impl ImageArea {
 /// 一个工作表（[`Preview::Sheets`] 里用，接口 0.6 起）：名字、从第 1 行、A 列算起一共多少行、多少列。
 /// 列宽、冻结的表头、合并的单元格用 `.widths(…)`、`.freeze(…)`、`.merge(…)` 加上
 pub fn sheet(name: impl Into<String>, rows: u32, columns: u32) -> Sheet {
-    Sheet { name: name.into(), rows, columns, column_widths: vec![], frozen_rows: 0, frozen_columns: 0, merged: vec![] }
+    Sheet {
+        name: name.into(),
+        rows,
+        columns,
+        column_widths: vec![],
+        frozen_rows: 0,
+        frozen_columns: 0,
+        merged: vec![],
+        row_heights: vec![],
+        default_row_height: 0.0,
+        hidden_rows: vec![],
+        hidden_columns: vec![],
+        no_grid: false,
+        objects: vec![],
+        tables: vec![],
+        truncated: false,
+    }
 }
 
 impl Sheet {
@@ -961,6 +1383,12 @@ impl Sheet {
         self.merged.push(r);
         self
     }
+
+    /// 加一块能排序、筛选的（接口 1.1 起）：第一行是表头，下面都是数据，合计、备注这些别算进来
+    pub fn table(mut self, r: CellRange) -> Self {
+        self.tables.push(r);
+        self
+    }
 }
 
 /// 一块单元格：从第 `row` 行、第 `column` 列开始（都从 0 算），往下 `rows` 行、往右 `columns` 列
@@ -976,7 +1404,7 @@ impl CellRange {
 
 impl Cell {
     fn of(kind: CellKind, text: impl Into<String>) -> Cell {
-        Cell { text: text.into(), kind, formula: String::new(), style: None }
+        Cell { text: text.into(), kind, formula: String::new(), style: None, number: None, bar: None, icon: None, link: String::new(), note: String::new(), runs: vec![] }
     }
 
     pub fn empty() -> Cell {
@@ -1022,7 +1450,38 @@ impl Cell {
 
 /// 默认样式，用 `.bold()`、`.fill(0xffff00)` 这些改
 pub fn style() -> CellStyle {
-    CellStyle { bold: false, italic: false, underline: false, strikethrough: false, color: None, fill: None, align: None }
+    CellStyle {
+        bold: false,
+        italic: false,
+        underline: false,
+        strikethrough: false,
+        color: None,
+        fill: None,
+        align: None,
+        wrap: false,
+        vertical_align: None,
+        indent: 0,
+        font_size: 0.0,
+        borders: None,
+        rotation: 0,
+        shrink: false,
+    }
+}
+
+/// 浮在格子上面的一样东西（接口 1.1 起），放进 [`Sheet`] 的 `objects`：左上角在第 `row` 行、第 `column` 列那一格（从 0 算），多宽多高（点）。
+/// 离那一格的左边、上边多远，标题，点了去哪，直接写 `dx`、`dy`、`title`、`link`
+pub fn sheet_object(kind: SheetObjectKind, row: u32, column: u32, width: f32, height: f32) -> SheetObject {
+    SheetObject { kind, row, column, dx: 0.0, dy: 0.0, width, height, title: String::new(), link: String::new() }
+}
+
+/// 一格的框线，先都没有（接口 1.1 起）：`CellBorders { top: Some(..), ..cell_borders() }`
+pub fn cell_borders() -> CellBorders {
+    CellBorders { left: None, right: None, top: None, bottom: None, down: None, up: None }
+}
+
+/// 一格里 `length` 个字、默认的样子（接口 1.1 起），放进 [`Cell`] 的 `runs`
+pub fn cell_run(length: u32) -> CellRun {
+    CellRun { length, bold: false, italic: false, underline: false, strikethrough: false, color: None }
 }
 
 impl CellStyle {
@@ -1065,7 +1524,9 @@ impl CellStyle {
 
     /// 和默认样式一样
     pub fn is_plain(&self) -> bool {
-        !(self.bold || self.italic || self.underline || self.strikethrough) && self.color.is_none() && self.fill.is_none() && self.align.is_none()
+        let lines = self.bold || self.italic || self.underline || self.strikethrough || self.wrap || self.shrink;
+        let placed = self.align.is_some() || self.vertical_align.is_some() || self.indent > 0 || self.rotation != 0;
+        !lines && !placed && self.color.is_none() && self.fill.is_none() && self.font_size == 0.0 && self.borders.is_none()
     }
 }
 
@@ -1505,6 +1966,12 @@ pub fn font_face(family: impl Into<String>, style: impl Into<String>) -> FontFac
         features: vec![],
         samples: vec![],
         specimen: "Aa".into(),
+        units: 0,
+        ascender: 0.0,
+        descender: 0.0,
+        cap_height: 0.0,
+        x_height: 0.0,
+        language: String::new(),
     }
 }
 
@@ -1550,6 +2017,73 @@ impl FontFace {
         self.specimen = text.into();
         self
     }
+    /// 1 em 分成多少个字体单位；从基线往上、往下到一行字的顶和底（往下的是负数），1 是一个 em（接口 1.1 起）
+    pub fn metrics(mut self, units: u32, ascender: f32, descender: f32) -> Self {
+        (self.units, self.ascender, self.descender) = (units, ascender, descender);
+        self
+    }
+    /// 大写字母、小写 x 有多高，1 是一个 em（接口 1.1 起），不知道的给 0
+    pub fn heights(mut self, cap: f32, x: f32) -> Self {
+        (self.cap_height, self.x_height) = (cap, x);
+        self
+    }
+    /// 中日韩字体是给哪种语言做的：`zh-Hans`、`zh-Hant`、`ja`、`ko`（接口 1.1 起）。别的字体不用说
+    pub fn language(mut self, tag: impl Into<String>) -> Self {
+        self.language = tag.into();
+        self
+    }
+}
+
+/// 一个字形的轮廓（[`Plugin::glyph_outlines`] 里给，接口 1.1 起）：1 是一个 em，原点在基线上、最左边，y 往上。
+/// 照画笔走的顺序一笔笔加，一圈画完收口
+///
+/// ```ignore
+/// let bar = glyph_outline().move_to(0.1, 0.0).line_to(0.2, 0.0).line_to(0.2, 0.7).line_to(0.1, 0.7).close().advance(0.3);
+/// ```
+pub fn glyph_outline() -> GlyphOutline {
+    GlyphOutline { verbs: vec![], points: vec![], colored: false, advance: 0.0 }
+}
+
+impl GlyphOutline {
+    fn stroke(mut self, verb: u8, points: &[f32]) -> Self {
+        self.push(verb, points);
+        self
+    }
+    /// 加一笔：怎么走（0 挪到、1 直线、2 二次曲线、3 三次曲线、4 收口）、要的点（x、y 一对）
+    pub fn push(&mut self, verb: u8, points: &[f32]) {
+        self.verbs.push(verb);
+        self.points.extend_from_slice(points);
+    }
+    /// 抬笔挪到
+    pub fn move_to(self, x: f32, y: f32) -> Self {
+        self.stroke(0, &[x, y])
+    }
+    /// 直线到
+    pub fn line_to(self, x: f32, y: f32) -> Self {
+        self.stroke(1, &[x, y])
+    }
+    /// 二次曲线（TrueType 的）：控制点、终点
+    pub fn quad_to(self, cx: f32, cy: f32, x: f32, y: f32) -> Self {
+        self.stroke(2, &[cx, cy, x, y])
+    }
+    /// 三次曲线（CFF 的）：两个控制点、终点
+    pub fn curve_to(self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) -> Self {
+        self.stroke(3, &[ax, ay, bx, by, x, y])
+    }
+    /// 收口，回到这一圈的起点
+    pub fn close(self) -> Self {
+        self.stroke(4, &[])
+    }
+    /// 横着排时占多宽
+    pub fn advance(mut self, w: f32) -> Self {
+        self.advance = w;
+        self
+    }
+    /// 这是彩色字形（表情）：轮廓画不出它的颜色，宿主改用 [`Plugin::render_text`] 画
+    pub fn colored(mut self) -> Self {
+        self.colored = true;
+        self
+    }
 }
 
 /// 可变字体的一个轴（[`FontFace::axis`] 里用）：标签（wght、wdth……）、字体里写的名字、最小值、默认值、最大值
@@ -1578,13 +2112,48 @@ pub const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.
 /// Ok(Preview::Model(m))
 /// ```
 pub fn model(meshes: Vec<MeshInfo>) -> Model {
-    Model { meshes, instances: vec![], materials: vec![], textures: vec![], unit: 0.0 }
+    Model { meshes, instances: vec![], materials: vec![], textures: vec![], unit: 0.0, nodes: vec![], skins: vec![], clips: vec![], variants: vec![], up: UpAxis::Y }
 }
 
 impl Model {
     /// 把第 `mesh` 个网格按 `transform`（4×4，按列存）放一份。一处都没放的话每个网格原样放一份
     pub fn instance(mut self, mesh: u32, transform: [f32; 16]) -> Self {
-        self.instances.push(Instance { mesh, transform: transform.to_vec() });
+        self.instances.push(Instance { mesh, transform: transform.to_vec(), node: None, skin: None });
+        self
+    }
+    /// 把第 `mesh` 个网格挂在第 `node` 个节点上（接口 1.1 起）。`transform` 是这个节点没放动画时在场景里的变换
+    pub fn instance_on(mut self, mesh: u32, transform: [f32; 16], node: u32) -> Self {
+        self.instances.push(Instance { mesh, transform: transform.to_vec(), node: Some(node), skin: None });
+        self
+    }
+    /// 放一份跟着第 `skin` 副骨架动的网格（接口 1.1 起）：位置全由骨头定，自己不用变换
+    pub fn skinned_instance(mut self, mesh: u32, node: u32, skin: u32) -> Self {
+        self.instances.push(Instance { mesh, transform: IDENTITY.to_vec(), node: Some(node), skin: Some(skin) });
+        self
+    }
+    /// 加一个节点（接口 1.1 起），序号按加的顺序从 0 算。先加上一层的，再加下一层的
+    pub fn node(mut self, n: ModelNode) -> Self {
+        self.nodes.push(n);
+        self
+    }
+    /// 加一副骨架（接口 1.1 起）：每根骨头是哪个节点、逆绑定矩阵（一根 16 个数，空的是都不变换）
+    pub fn skin(mut self, joints: Vec<u32>, inverse_bind: Vec<f32>) -> Self {
+        self.skins.push(ModelSkin { joints, inverse_bind });
+        self
+    }
+    /// 加一段动画（接口 1.1 起）：名字、多长（秒）。怎么动在 [`Plugin::read_clip`] 里给
+    pub fn clip(mut self, name: impl Into<String>, seconds: f32) -> Self {
+        self.clips.push(ModelClip { name: name.into(), seconds });
+        self
+    }
+    /// 加一个款式（接口 1.1 起）。哪个网格换成哪个材质写在 [`MeshInfo::variant`]
+    pub fn variant(mut self, name: impl Into<String>) -> Self {
+        self.variants.push(name.into());
+        self
+    }
+    /// 文件里原来哪边朝上（接口 1.1 起），坐标还是要转好再给。格式里没写的给 [`UpAxis::Unknown`]，很像躺着的宿主自己扶起来
+    pub fn up(mut self, axis: UpAxis) -> Self {
+        self.up = axis;
         self
     }
     /// 加一个材质，序号按加的顺序从 0 算
@@ -1606,7 +2175,7 @@ impl Model {
 
 /// 一个网格（[`model`] 里用）：叫什么、怎么连、多少个顶点、多少个索引（没有索引填 0），不带材质
 pub fn mesh_info(name: impl Into<String>, topology: Topology, vertices: u32, indices: u32) -> MeshInfo {
-    MeshInfo { name: name.into(), topology, vertices, indices, material: None }
+    MeshInfo { name: name.into(), topology, vertices, indices, material: None, variants: vec![], second_uvs: false, joints: 0, morphs: 0 }
 }
 
 impl MeshInfo {
@@ -1615,6 +2184,77 @@ impl MeshInfo {
         self.material = Some(index);
         self
     }
+    /// 第 `variant` 个款式时换成第 `material` 个材质（接口 1.1 起）
+    pub fn variant(mut self, variant: u32, material: u32) -> Self {
+        self.variants.push((variant, material));
+        self
+    }
+    /// 有第二套贴图坐标（接口 1.1 起），在 [`Plugin::read_mesh_extras`] 里给
+    pub fn second_uvs(mut self) -> Self {
+        self.second_uvs = true;
+        self
+    }
+    /// 每个顶点跟着 `n` 根骨头动（接口 1.1 起），在 [`Plugin::read_mesh_extras`] 里给是哪几根
+    pub fn joints(mut self, n: u32) -> Self {
+        self.joints = n;
+        self
+    }
+    /// 有 `n` 个变形（接口 1.1 起），在 [`Plugin::read_mesh_extras`] 里给
+    pub fn morphs(mut self, n: u32) -> Self {
+        self.morphs = n;
+        self
+    }
+}
+
+/// 模型里的一个节点（[`Model::node`] 里用，接口 1.1 起）：名字、上一层是哪个节点（先加的，序号比自己小）。默认不挪、不转、不缩放
+pub fn model_node(name: impl Into<String>, parent: Option<u32>) -> ModelNode {
+    ModelNode {
+        name: name.into(),
+        parent,
+        translation: (0.0, 0.0, 0.0),
+        rotation: (0.0, 0.0, 0.0, 1.0),
+        scale: (1.0, 1.0, 1.0),
+        matrix: vec![],
+        weights: vec![],
+    }
+}
+
+impl ModelNode {
+    /// 相对上一层怎么放：平移、旋转（四元数 x、y、z、w）、缩放
+    pub fn place(mut self, translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> Self {
+        self.translation = translation.into();
+        self.rotation = rotation.into();
+        self.scale = scale.into();
+        self
+    }
+    /// 拆不成平移、旋转、缩放的，直接给矩阵（4×4，按列存）
+    pub fn matrix(mut self, m: [f32; 16]) -> Self {
+        self.matrix = m.to_vec();
+        self
+    }
+    /// 没放动画时每个变形用多少
+    pub fn weights(mut self, w: Vec<f32>) -> Self {
+        self.weights = w;
+        self
+    }
+}
+
+/// 动画里的一条轨道（[`Plugin::read_clip`] 里给，接口 1.1 起）：第 `node` 个节点的哪一样、一个个时刻（秒）、每个时刻的值，两个时刻之间匀速过去
+pub fn model_track(node: u32, path: TrackPath, times: Vec<f32>, values: Vec<f32>) -> ModelTrack {
+    ModelTrack { node, path, interpolation: Interpolation::Linear, times, values }
+}
+
+impl ModelTrack {
+    /// 两个时刻之间怎么过去
+    pub fn interpolation(mut self, i: Interpolation) -> Self {
+        self.interpolation = i;
+        self
+    }
+}
+
+/// 网格的别的数据（[`Plugin::read_mesh_extras`] 里给，接口 1.1 起），默认都是空的，有什么填什么
+pub fn mesh_extras() -> MeshExtras {
+    MeshExtras { uvs: vec![], positions: vec![], normals: vec![], tangents: vec![], joints: vec![], weights: vec![], morphs: vec![] }
 }
 
 /// 一个材质：默认白色、不是金属、粗糙度 0.5、不透明、只画正面。glTF 的默认值不一样（金属度、粗糙度都是 1），读 glTF 的自己设
@@ -1636,6 +2276,16 @@ pub fn material(name: impl Into<String>) -> Material {
         alpha_cutoff: 0.5,
         double_sided: false,
         unlit: false,
+        ior: 0.0,
+        dispersion: 0.0,
+        specular: None,
+        clearcoat: None,
+        sheen: None,
+        transmission: None,
+        volume: None,
+        iridescence: None,
+        anisotropy: None,
+        diffuse_transmission: None,
     }
 }
 
@@ -1703,6 +2353,105 @@ impl Material {
         self.unlit = true;
         self
     }
+    /// 折射率（接口 1.1 起）：水 1.33、玻璃 1.5、钻石 2.42，不设按 1.5
+    pub fn ior(mut self, ior: f32) -> Self {
+        self.ior = ior;
+        self
+    }
+    /// 色散（接口 1.1 起）：20 除以阿贝数
+    pub fn dispersion(mut self, d: f32) -> Self {
+        self.dispersion = d;
+        self
+    }
+    /// 不是金属的地方反光多强、什么颜色（接口 1.1 起），用 [`specular`] 构造
+    pub fn specular(mut self, s: Specular) -> Self {
+        self.specular = Some(s);
+        self
+    }
+    /// 清漆（接口 1.1 起），用 [`clearcoat`] 构造
+    pub fn clearcoat(mut self, c: Clearcoat) -> Self {
+        self.clearcoat = Some(c);
+        self
+    }
+    /// 绒（接口 1.1 起），用 [`sheen`] 构造
+    pub fn sheen(mut self, s: Sheen) -> Self {
+        self.sheen = Some(s);
+        self
+    }
+    /// 透光（接口 1.1 起），用 [`transmission`] 构造
+    pub fn transmission(mut self, t: Transmission) -> Self {
+        self.transmission = Some(t);
+        self
+    }
+    /// 有厚度的（接口 1.1 起），用 [`volume`] 构造
+    pub fn volume(mut self, v: Volume) -> Self {
+        self.volume = Some(v);
+        self
+    }
+    /// 虹彩（接口 1.1 起），用 [`iridescence`] 构造
+    pub fn iridescence(mut self, i: Iridescence) -> Self {
+        self.iridescence = Some(i);
+        self
+    }
+    /// 各向异性（接口 1.1 起），用 [`anisotropy`] 构造
+    pub fn anisotropy(mut self, a: Anisotropy) -> Self {
+        self.anisotropy = Some(a);
+        self
+    }
+    /// 漫透射（接口 1.1 起），用 [`diffuse_transmission`] 构造
+    pub fn diffuse_transmission(mut self, d: DiffuseTransmission) -> Self {
+        self.diffuse_transmission = Some(d);
+        self
+    }
+}
+
+/// 反光的强弱（0–1）和颜色（[`Material::specular`] 里用，接口 1.1 起）。贴图直接填字段，下面几个都一样
+pub fn specular(factor: f32, color: [f32; 3]) -> Specular {
+    Specular { factor, texture: None, color: color.into(), color_texture: None }
+}
+
+/// 清漆有多少、漆面的粗糙度，都是 0–1（[`Material::clearcoat`] 里用，接口 1.1 起）
+pub fn clearcoat(factor: f32, roughness: f32) -> Clearcoat {
+    Clearcoat { factor, texture: None, roughness, roughness_texture: None, normal_texture: None, normal_scale: 1.0 }
+}
+
+/// 绒的颜色、粗糙度（[`Material::sheen`] 里用，接口 1.1 起）
+pub fn sheen(color: [f32; 3], roughness: f32) -> Sheen {
+    Sheen { color: color.into(), color_texture: None, roughness, roughness_texture: None }
+}
+
+/// 透多少光，0–1（[`Material::transmission`] 里用，接口 1.1 起）
+pub fn transmission(factor: f32) -> Transmission {
+    Transmission { factor, texture: None }
+}
+
+/// 有多厚（[`Material::volume`] 里用，接口 1.1 起），光走多远都不变色。要变色的用 [`Volume::attenuation`]
+pub fn volume(thickness: f32) -> Volume {
+    Volume { thickness, thickness_texture: None, attenuation_distance: 0.0, attenuation_color: (1.0, 1.0, 1.0) }
+}
+
+impl Volume {
+    /// 光走 `distance` 远以后变成 `color` 这个颜色
+    pub fn attenuation(mut self, distance: f32, color: [f32; 3]) -> Self {
+        self.attenuation_distance = distance;
+        self.attenuation_color = color.into();
+        self
+    }
+}
+
+/// 虹彩有多少（0–1）、薄膜的折射率、多厚（纳米）（[`Material::iridescence`] 里用，接口 1.1 起）
+pub fn iridescence(factor: f32, ior: f32, thickness: f32) -> Iridescence {
+    Iridescence { factor, texture: None, ior, thickness_min: 100.0, thickness_max: thickness, thickness_texture: None }
+}
+
+/// 高光拉得多长（0–1）、朝哪个方向（弧度）（[`Material::anisotropy`] 里用，接口 1.1 起）
+pub fn anisotropy(strength: f32, rotation: f32) -> Anisotropy {
+    Anisotropy { strength, rotation, texture: None }
+}
+
+/// 背面的光透过来多少（0–1）、什么颜色（[`Material::diffuse_transmission`] 里用，接口 1.1 起）
+pub fn diffuse_transmission(factor: f32, color: [f32; 3]) -> DiffuseTransmission {
+    DiffuseTransmission { factor, texture: None, color: color.into(), color_texture: None }
 }
 
 /// 一张贴图（[`Model::texture`] 里用）：默认两个方向都重复、放大时插值
@@ -1725,7 +2474,7 @@ impl TextureInfo {
 
 /// 材质里用第 `texture` 张贴图，不变换贴图坐标
 pub fn texture_ref(texture: u32) -> TextureRef {
-    TextureRef { texture, offset: (0.0, 0.0), scale: (1.0, 1.0), rotation: 0.0 }
+    TextureRef { texture, offset: (0.0, 0.0), scale: (1.0, 1.0), rotation: 0.0, uv_set: 0 }
 }
 
 impl TextureRef {
@@ -1734,6 +2483,11 @@ impl TextureRef {
         self.offset = offset;
         self.scale = scale;
         self.rotation = rotation;
+        self
+    }
+    /// 用第几套贴图坐标（接口 1.1 起）：0 是第一套，1 是第二套（[`MeshInfo::second_uvs`]）
+    pub fn uv_set(mut self, set: u32) -> Self {
+        self.uv_set = set;
         self
     }
 }

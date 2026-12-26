@@ -18,12 +18,13 @@ my-plugin/
 | 命令 | `[[commands]]` | `run_command` | 用户对选中的素材运行；也能放进菜单栏、右键的「导出」，换掉原文件（0.10），打开工作台把几张素材排成一张（0.13，`studio_setup`、`compose`） | 0.1 |
 | 后台分析 | `[analyzer]` | `analyze` | SOOTY 空闲时把素材一个个交过来 | 0.3 |
 | 详情面板 | `[[panels]]` | `render_panel` | 详情面板显示这块时，插件给数据，宿主来画 | 0.3 |
-| 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画（字体还能交一份装进系统的，0.28；书按章交段落、排版归宿主，0.29） | 0.5 起，见「预览」 |
+| 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画（字体还能交一份装进系统的，0.28；书按章交段落、排版归宿主，0.29；分页的文档能找字、选字，1.1） | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
+| 代码块画成图 | `[diagrams]` | `draw_diagram` | 看 Markdown 时，把清单里的语言（Mermaid 这类）的代码块画成图 | 1.1 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
 | 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24；先存小份，0.25；点了「存」先看一眼，0.26；会动的照片，0.27） | 0.12 |
 
-一个插件可以有好几种能力。不管哪种能力，都能用宿主给的功能：读素材文件、改素材、写字段、生成新文件、图上的区域、设置项、联网、本机 AI、本机推理，见「宿主给的功能」。
+一个插件可以有好几种能力。不管哪种能力，都能用宿主给的功能：读素材文件、改素材、写字段、生成新文件、图上的区域、设置项、联网、系统字体、本机 AI、本机推理，见「宿主给的功能」。
 
 ## 十分钟写一个插件
 
@@ -50,10 +51,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.0.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.1.4" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v1.0.x` 对应清单里的 `api = "1.0"`。
+SDK 版本号的前两位就是插件接口的版本：`v1.1.x` 对应清单里的 `api = "1.1"`。
 
 ### 2. 清单
 
@@ -62,7 +63,7 @@ SDK 版本号的前两位就是插件接口的版本：`v1.0.x` 对应清单里�
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "1.0"
+api = "1.1"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -123,7 +124,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"1.0"` |
+| `api` | 用的接口版本，比如 `"1.1"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
@@ -622,19 +623,21 @@ extensions = ["pdf"]
 
 | 返回 | 是什么 | 还要实现 | 接口版本 |
 | --- | --- | --- | --- |
-| `Preview::Pages` | 分页的文档 | `render_page` | 0.5 |
+| `Preview::Pages` | 分页的文档 | `render_page`（目录、找字选字、放大清楚再加 `read_document`、`read_page`、`render_page_area`、`read_page_image`，1.1） | 0.5 |
 | `Preview::LongPage` | 一张很长的图切成的一段段 | `render_segment` | 0.9 |
 | `Preview::Animation` | 动画 | `render_frame`（换颜色再加 `render_frame_with`，0.11） | 0.6 |
-| `Preview::Sheets` | 表格 | `read_cells` | 0.6 |
-| `Preview::Model` | 3D 模型 | `read_meshes`、`read_texture` | 0.6 |
-| `Preview::Image` | 宿主不会解的图片，或者矢量图 | `render_image` | 0.6 |
-| `Preview::Font` | 字体 | `render_text`（装到电脑上再加 `font_file`，0.28） | 0.6 |
+| `Preview::Sheets` | 表格 | `read_cells`（图表和图片再加 `render_sheet_object`，大表再加 `read_columns`，1.1） | 0.6 |
+| `Preview::Model` | 3D 模型 | `read_meshes`、`read_texture`（第二套贴图坐标、骨头、变形再加 `read_mesh_extras`，动画再加 `read_clip`，1.1） | 0.6 |
+| `Preview::Image` | 宿主不会解的图片，或者矢量图 | `render_image`（一个文件里好几张的是 `render_picture`，带颜色配置的再加 `picture_icc`，1.1） | 0.6 |
+| `Preview::Font` | 字体 | `render_text`（能直接在上面打字、拽着变粗细再加 `shape_text`、`glyph_outlines`、`list_glyphs`，1.1；装到电脑上再加 `font_file`，0.28） | 0.6 |
 | `Preview::Book` | 书 | `read_chapter`、`read_book_image` | 0.29 |
+| `Preview::Password` | 要密码才打得开 | | 1.1 |
 | `Preview::Pass` | 这个文件不归你管：宿主问下一个插件，都不管就照常处理 | | 0.5 |
 
 几种都一样的：
 
 - 每次调用最多 15 秒。拿到的 `File` 只在这次调用里能用。返回错误时缩略图记成失败，预览里显示这个错误。
+- 文字文件用 `file.text(0)` 读（接口 1.1 起）：是 UTF-8、GB18030、Big5 还是 Shift JIS 由 SOOTY 认，用户换过编码的照他换的，交来的都是 UTF-8，没有 BOM，换行都是 `\n`。只要开头一段的写字节数，比如 `file.text(4096)`；整份最多 64 MB。用 `open_asset`、`open_related` 打开的一样能用。
 - 宿主会对同一个文件连着调用很多次。解析好的文件放在 `thread_local!` 里，用 SDK 的 `fingerprint(file)` 认出是不是同一个文件。这只是缓存，宿主可能换一个实例来调，拿不到就重新解析。
 - 页数、正文这些要能搜的信息不在预览里给，用后台分析写成字段。
 
@@ -672,6 +675,45 @@ impl Plugin for MyPdf {
 
 - 每页的大小（`page(宽, 高)`）单位随你，预览里 100% 时一个单位显示成一个逻辑像素。至少 1 页，最多 10 万页。
 - `render_page` 画出来的长边最好正好是 `max_size`。底色自己画（PDF 是白纸）。
+
+##### 目录、找字选字、放大（接口 1.1）
+
+只写 `render_page` 的文档是一页页的图。再写下面几个（各写各的，不写的那样功能没有），用户就能看目录、找字、选字复制、点链接、把里面的图存成素材，放得很大也清楚：
+
+```rust
+// 目录、页码，打开以后宿主在后台要一次
+fn read_document(file: &File, _ext: &str) -> Result<Document, String> {
+    let doc = open(file)?;
+    let toc = doc.outline().map(|o| PageTocEntry { title: o.title, depth: o.depth, place: PagePlace { page: o.page, y: o.y } }).collect();
+    Ok(Document { toc, labels: doc.page_labels(), rtl: false })
+}
+
+// 第 index 页上的字、链接、图，用到的字体和颜色
+fn read_page(file: &File, _ext: &str, index: u32) -> Result<PageContent, String> {
+    let mut content = page_content();
+    for run in open(file)?.page(index)?.text_runs() {
+        // 每个字沿着基线从哪到哪，离这一段的起点多远
+        content.push(&run.text, run.glyphs.iter().map(|g| [g.x, g.x + g.advance]), page_run(run.x, run.baseline, run.font_size));
+    }
+    Ok(content)
+}
+
+// 只画第 index 页的 area 那一块，这一块的长边画成 max_size 个像素
+fn render_page_area(file: &File, _ext: &str, index: u32, area: PageArea, max_size: u32) -> Result<Image, String> {
+    let scale = max_size as f32 / area.width.max(area.height);
+    let (w, h, rgba) = open(file)?.render_part(index, area.x, area.y, area.width, area.height, scale)?;
+    Ok(Image::rgba(w, h, rgba))
+}
+```
+
+- 位置、大小都用页的单位（和 `page(宽, 高)` 一样），原点在页的左上角。
+- 字照画的先后一段段给就行：不用补空格、换行，不用管分栏，也不用把行尾断开的词接好，宿主照每个字的位置连成一行行、一段段。文档自己知道哪里换段、哪里是表格的一格的（Word、幻灯片），
+  写在 `PageRun` 的 `after` 里，更准。扫描件认过字的那一层照样给，`hidden` 写 true。
+- 找字时宿主把整份文档一页页连着要 `read_page`，所以要快，别为了取字把整页画一遍。
+- 用到的颜色一种一项（`PageColor`）：`share` 是大约占页面的多少。专色把它的名字（PANTONE 289 C 这种）写在 `name` 里，`color` 写照十成印出来的样子，别的颜色 `name` 留空。
+- 图的 `id` 自己起，宿主原样交回 `read_page_image`；同一张图用了几次的写一样的。文件里存着的是 JPEG、PNG、WebP 就原样给，别的解成像素给。
+  `max_size` 是 0 的是用户要把它存成素材：文件里存着什么就原样给什么（GIF、TIFF、HEIC、AVIF、SVG、PDF 也行），没有现成的才给原图那么大的像素。
+- 放大以后宿主一块块要看得见的地方，几块拼起来不能有缝：同样的倍数下，同一处画出来要一样。不写 `render_page_area` 的整页地要，放得很大会糊。
 
 #### 长页（接口 0.9）
 
@@ -763,6 +805,18 @@ fn read_cells(file: &File, _ext: &str, sheet: u32, range: CellRange) -> Result<V
 - 列宽的单位是字符（和 Excel 里看到的一样，默认 8.43）。合并的格子最多 10000 块。
 - 单元格的 `text` 是显示的样子，数字、日期照文件里的格式写好（「12.5%」「2024年5月1日」）。`kind` 决定对齐方式和放不下时怎么办，`formula` 是公式，`style()` 是粗体、颜色、底色、对齐这些。
 - 宿主一次最多要 4096 格。返回的每一行从 `range.column` 那一列开始，行尾的空格子可以不给。
+- 接口 1.1 起能写得更像原来的样子：`Sheet` 的 `row_heights`、`hidden_rows`、`hidden_columns`、`no_grid`，`CellStyle` 的 `wrap`、`vertical_align`、`indent`、`font_size`、`borders`（带斜线）、
+  `rotation`（字转多少度）、`shrink`（写不下就缩小），`Cell` 的 `bar`、`icon`（条件格式的数据条、图标）、`link`、`note`（批注）、`runs`（一格里几个字标红这类）。
+  条件格式改的字色、底色写进 `style`。
+- `Cell` 的 `number`（接口 1.1 起）是没按格式写之前的数，用户选中几格时宿主拿它算合计、平均。
+- 图表、图片（接口 1.1 起）列在 `Sheet` 的 `objects` 里，用 `sheet_object(种类, 行, 列, 宽, 高)` 建：左上角在哪一格、多大，`link` 是点了去哪（和 `Cell` 的一样写）。
+  宿主用 `render_sheet_object(file, ext, 第几个工作表, 第几个, max_size)` 要图，没画到的地方透明。
+- 能排序、筛选的几块（接口 1.1 起）用 `.table(cells(行, 列, 几行, 几列))` 告诉宿主：第一行是表头，下面都是数据，合计、备注这些别算进来。
+  一块都不写的，宿主照冻结的行猜：冻结的最后一行是表头，下面都是数据。
+- 整张表里找字、排序、筛选、算合计时，宿主用 `read_columns`（接口 1.1 起）成列地读，一次最多 100 万格。不写的照 `read_cells` 一块块拼，格子多的表自己写一个快得多：
+  每列一个 `column_data()`，一格格 `push(显示的字, 数)`；日期、逻辑值、错误用 `push_cell(显示的字, 数, 类型)`。后面全是空的几行、几列能不给，
+  中间隔着的空格子用 `pad(第几格)` 一次补上。
+- 文件太大只读了前面一截的（接口 1.1 起），`rows` 写读了的，`truncated` 写 `true`：宿主会告诉用户只看得到前多少行。
 
 #### 3D 模型（接口 0.6）
 
@@ -801,12 +855,62 @@ impl Plugin for MyModel {
 ```
 
 - 坐标照 glTF：右手系，+Y 朝上，三角形逆时针的一面是正面。Z 朝上的格式插件转好再给。`unit` 是一个单位多少米，不知道就别设。
+- `.up(…)` 说文件里原来哪边朝上（接口 1.1 起）：转过来的是 `UpAxis::Z`，格式里没写、照原样给的是 `UpAxis::Unknown`，不写当本来就是 Y 朝上。宿主看着像是躺着的，照它扶起来。
 - 网格（`mesh_info`）是一种材质的一块，`Topology::Triangles`、`Lines` 或 `Points`；索引数是 0 就按顶点顺序连。一个模型最多 10 万个网格、50 万处摆放、1 万个材质、1 万张贴图。
 - 摆放（`.instance(网格, 4×4 矩阵)`）的矩阵按列存，节点一层层的变换乘好再给。一处都不放的话每个网格原样放一份。
 - 材质是 glTF 的金属度、粗糙度那一套，别的格式换算好。颜色是线性的，手上是 sRGB 的先用 `srgb_to_linear` 换。`material(名字)` 的默认值是白色、不是金属、粗糙度 0.5。
 - `read_meshes` 按顺序给正好 `count` 个网格，顶点数、索引数要和 `open_preview` 说的一样。法线、贴图坐标、顶点颜色、切线都可以不给。一个网格超过 100 万个顶点或者 300 万个索引的，切成几块。整个模型最多画 2000 万个顶点、6000 万个索引。
 - `read_texture`：PNG、JPEG、WebP 原样给（`TextureData::Encoded`，最多 64 MB），别的格式解成像素给（`TextureData::Rgba`，长边不超过 `max_size`）。读不出来只是这张不贴。
 - `open_related("textures/wood.png")` 打开模型旁边的文件：路径相对模型文件，用 `/` 分隔，不能有 `..`，扩展名要列在 `related` 里。找不到返回错误，缺的贴图不贴就行。
+
+##### 更多材质、几个款式（接口 1.1）
+
+材质能再加几样，和 glTF 的扩展一一对应，没有的不写：
+
+```rust
+material("车漆").color(0.6, 0.02, 0.02, 1.0).clearcoat(clearcoat(1.0, 0.05));
+material("丝绒").color(0.1, 0.02, 0.05, 1.0).sheen(sheen([0.8, 0.2, 0.4], 0.5));
+material("果冻").ior(1.4).transmission(transmission(1.0)).volume(volume(0.02).attenuation(0.05, [1.0, 0.3, 0.2]));
+```
+
+- `specular` 反光多强、什么颜色，`clearcoat` 清漆，`sheen` 绒，`transmission` 透光（和半透明不一样，再透也照样反光），`volume` 有厚度的，`ior` 折射率，`dispersion` 色散，`iridescence` 虹彩，`anisotropy` 拉丝金属，`diffuse_transmission` 光从背面透过来。每样的贴图直接填结构里的字段。
+- 贴图能用第二套坐标：`texture_ref(n).uv_set(1)`，网格上写 `.second_uvs()`，坐标在 `read_mesh_extras` 里给。
+- 一个文件里带着几个款式（几种颜色、几种料子）的：`model(…).variant("红")` 一款加一个，网格上用 `.variant(第几款, 换成第几个材质)` 说哪款时换成什么，没说的照旧用自己的材质。预览底下多出几颗圆点让用户点着换。最多 1000 款。
+
+##### 会动的模型（接口 1.1）
+
+节点一层套一层，动画动的是节点的平移、旋转、缩放、变形。网格挂在节点上，也能跟着一副骨架动：
+
+```rust
+// open_preview 里：先加上一层的节点，再加下一层的
+let mut m = model(meshes);
+for n in &f.nodes {
+    m = m.node(model_node(&n.name, n.parent).place(n.translation, n.rotation, n.scale));
+}
+m = m.instance_on(0, f.nodes[2].world_matrix, 2);   // 第 0 个网格挂在第 2 个节点上
+m = m.skin(vec![3, 4, 5], f.inverse_bind.clone()).skinned_instance(1, 6, 0);   // 第 1 个网格跟着第 0 副骨架动
+for c in &f.clips {
+    m = m.clip(&c.name, c.seconds);
+}
+
+// 第 clip 段怎么动，用户放到它才来要
+fn read_clip(file: &File, _ext: &str, clip: u32) -> Result<Vec<ModelTrack>, String> {
+    let c = &parse(file)?.clips[clip as usize];
+    Ok(c.tracks.iter().map(|t| model_track(t.node, TrackPath::Rotation, t.times.clone(), t.values.clone())).collect())
+}
+
+// 从第 first 个网格起的 count 个：骨头、变形、第二套贴图坐标
+fn read_mesh_extras(file: &File, _ext: &str, first: u32, count: u32) -> Result<Vec<MeshExtras>, String> {
+    let f = parse(file)?;
+    Ok(f.meshes[first as usize..][..count as usize].iter().map(|x| MeshExtras { positions: x.bind_positions.clone(), joints: x.joints.clone(), weights: x.weights.clone(), ..mesh_extras() }).collect())
+}
+```
+
+- `read_meshes` 给的是没放动画时摆好的样子，只画静止的就够；跟着骨头动的、带变形的，`read_mesh_extras` 里再给摆姿势之前的位置、法线、切线，个数一样。
+- 网格上写 `.joints(n)`：每个顶点跟着几根骨头（最多 16 根），`.morphs(n)`：有几个变形（最多 1024 个）。用不上的都不写，宿主就不来要。
+- 时刻从小到大，第 0 秒是动画的开头，文件里晚一点才开始的往前挪。两个时刻之间默认匀速过去，`.interpolation(…)` 换成不过渡或者三次样条（每个时刻给三份值：进来的切线、值、出去的切线）。
+- 最多 50 万个节点、1 万副骨架、1 万段动画。有动画的打开就放第一段，底下多一条进度。名字空着的宿主按第几段起名。
+- 节点的名字也是零件的名字：不会动的模型，用户能点一件拖出去存成新素材。
 
 #### 图片（接口 0.6）
 
@@ -831,6 +935,32 @@ fn render_image(file: &File, _ext: &str, area: Option<ImageArea>, max_size: u32)
 - `image_info(宽, 高)` 是原图的像素，1–300000。
 - `area` 是原图上的一块（像素，原点在左上角），可能伸出原图，用 `clip` 裁掉。只缩小不放大。RGBA 不预乘。
 - 放大以后宿主只要看得见的那一块。文件很大时只读要的那一块盖住的部分，插件只有 512 MB 内存。
+- 图带着 ICC 颜色配置的（接口 1.1），像素照原样给，配置从 `picture_icc` 原样交出来，换成屏幕、缩略图要的颜色由宿主来做。不写的当 sRGB：
+
+  ```rust
+  fn picture_icc(file: &File, _ext: &str, _picture: u32) -> Result<Vec<u8>, String> {
+      Ok(open(file)?.icc)      // 没带的是空的
+  }
+  ```
+
+  只收 RGB 和灰度的配置（灰度的三个数给一样的）。CMYK、16 位的大色域这类，自己换成 sRGB 或者 Display P3 再给，用 `image_info(宽, 高).profile("CMYK")` 写上原来那份叫什么，详情面板上给用户看的是它。
+- 文件没下载完、中间坏了一段的（接口 1.1）：读得出来的照常画，没有的地方留透明，`open_preview` 返回 `image_info(宽, 高).truncated()`，宿主会在旁边说一声。
+
+一个文件里有好几张图的（图标的各种尺寸、一层层分开存的，接口 1.1），用 `image_pictures` 按给人看的顺序列出来，宿主排成一列让用户挑：
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let list = open(file)?.sizes.iter().map(|s| picture(format!("{} × {}", s.width, s.height), s.width, s.height)).collect();
+    Ok(Preview::Image(image_pictures(list, 0)))      // 先看第 0 张，缩略图也是它
+}
+
+// 和 render_image 一样，多一个第几张（从 0 开始）
+fn render_picture(file: &File, _ext: &str, picture: u32, area: Option<ImageArea>, max_size: u32) -> Result<Image, String> {
+    open(file)?.sizes.get(picture as usize).ok_or("没有这一张")?.draw(area, max_size)
+}
+```
+
+- 最多 4096 张。给了好几张的宿主只调 `render_picture`，不调 `render_image`；`picture_icc` 每张各问一次。
 
 #### 矢量图（接口 0.9）
 
@@ -874,6 +1004,46 @@ fn render_text(file: &File, _ext: &str, runs: Vec<TextRun>) -> Result<Vec<TextIm
 - `TextImage` 是透明底的 RGBA 和排版框：框宽是最宽的一行，框高是行数乘行高，`baseline` 是第一行的基线离框顶多远，框的左上角在图里的 `(x, y)`。伸出框的笔画也画进图里。`missing` 是画成缺字符号的字有几个。
 - `coverage` 是能显示的字的范围。`sample` 至少一段，`specimen` 是缩略图上的几个字（中文字体写「永」这类）。
 - `features` 只列用户能开关的，排版离不开的不用列。
+
+#### 字形和轮廓（接口 1.1）
+
+`render_text` 交回去的是画好的图。再实现下面几个，宿主拿到的就是字形和轮廓，自己折行、自己画：用户能直接在预览里打字、拽着字变粗变细，
+看每个特性换掉了哪几个字，把字形拿去当矢量图用。没写的字体照常预览，只是没有这些。
+
+```rust
+// 一行行字排好：每个字用哪个字形、占多宽，和 runs 一一对应
+fn shape_text(file: &File, _ext: &str, runs: Vec<ShapeRun>) -> Result<Vec<ShapedText>, String> {
+    let f = parse(file)?;
+    runs.iter().map(|run| f.shape(run)).collect()
+}
+
+// 可变轴调到 variations 时这几个字形的轮廓，和 glyphs 一一对应
+fn glyph_outlines(file: &File, _ext: &str, face: u32, variations: Vec<(String, f32)>, glyphs: Vec<u32>) -> Result<Vec<GlyphOutline>, String> {
+    let f = parse(file)?.at(face, &variations);
+    Ok(glyphs.iter().map(|g| {
+        let mut o = glyph_outline();
+        for s in f.strokes(*g) {
+            o.push(s.verb, &s.points);      // 0 挪到、1 直线、2 二次曲线、3 三次曲线、4 收口
+        }
+        o.advance(f.width(*g))
+    }).collect())
+}
+
+// 没有码位的字形，每个特性挑一小段它会改的字当样子
+fn list_glyphs(file: &File, _ext: &str, face: u32) -> Result<FontGlyphs, String> {
+    let f = parse(file)?;
+    Ok(FontGlyphs { extras: f.unmapped(face), examples: f.feature_examples(face) })
+}
+```
+
+- 长度都以 em 为单位（字号多大就是 1）。轮廓的原点在基线上、最左边，y 往上，里外照非零规则算，`advance` 是横着排时占多宽。表情这类彩色字形加 `.colored()`，宿主改用 `render_text` 画它。
+- `ShapedText` 是一簇簇的，照字的先后，合起来正好是整行。一个字一簇，连字、带附加符号的几个字合成一簇，宿主只在两簇之间断行。`level` 是双向文字的层级（UAX #9），谁排在左边由宿主照它算。
+- `vertical` 是竖着排：汉字、假名立着，`upright` 写 true，用竖排的标点和字形，起点在顶边正中；拉丁字母、数字照横排排好，宿主整段转过来摆。
+- 字体里没有的字，`missing` 写 true，宿主借这台电脑上别的字体画。
+- 用户拽着字变粗细时，每一帧都要问 `shape_text` 和 `glyph_outlines` 各一次，一行字各不到 1 毫秒才跟得上手。解析好的字体留着，见上面「几种都一样的」。
+- `list_glyphs` 翻到字符表、换样子的时候才要，慢一点不要紧。
+- 建 `FontFace` 时加上 `.metrics(1 em 几个单位, 上到哪, 下到哪)`、`.heights(大写多高, 小写 x 多高)`：宿主照它把字放在正中、算多大放得下。没写照常见的估。
+- 中日韩字体再加 `.language("ja")`：给哪种语言做的（`zh-Hans`、`zh-Hant`、`ja`、`ko`）。宿主照它挑排版的文章、挑哪些算常用字；没写就看它写得出哪种。
 
 #### 装到电脑上（接口 0.28）
 
@@ -926,6 +1096,24 @@ fn read_book_image(file: &File, _ext: &str, src: &str, _max_size: u32) -> Result
 - 加了 DRM、读不了正文的书别报错：把读得到的书名、作者和封面照常给，`locked` 设成 true，`chapters`、`pages` 空着。宿主照样做缩略图、写字段，预览里画一把锁、让用户用默认应用打开。只有正文真的加了密才算锁着：只混淆了字体、只加密了几张图的照常给正文。
 - 一章最多 2 万段、200 万个字，书最多 10 万章、10 万张插图，多出来的宿主截掉。
 - 书名、作者、正文这些要能搜的照样用后台分析写成字段。
+
+#### 要密码的文件（接口 1.1）
+
+加了密的文件，`open_preview` 返回 `needs_password(false)`。宿主让用户填，再从头调一遍，这时 `password()` 读得到：
+
+```rust
+fn open_preview(file: &File, _ext: &str) -> Result<Preview, String> {
+    let password = password();
+    match unlock(file, password.as_deref().unwrap_or_default()) {
+        Ok(doc) => Ok(Preview::Pages(doc.pages().map(|p| page(p.width, p.height)).collect())),
+        Err(Locked) => Ok(needs_password(password.is_some())),       // true：填过了，但不对
+    }
+}
+```
+
+- 后面的 `render_page`、`read_page` 这些也用 `password()` 读，实例换了一个时照它重新打开。
+- 空密码就打得开的（只限制了打印、复制的 PDF）直接打开，别问。
+- 密码只记在内存里，关掉 SOOTY 就忘。要密码的文件缩略图是文件的图标，填了密码也不留下里面的样子。
 
 ### 标签建议（接口 0.6）
 
@@ -1212,6 +1400,27 @@ web_media(&title, "jpg", MediaSource::File(download(&photo.original)))
 - 视频下不下来、不是视频、太长（超过 30 秒）、太大的 SOOTY 不要，图照样存。
 - 同一张图存过、那时还没有这段视频的，再存一次 SOOTY 会补上（帖子也一样：存过的帖子再点「存」，补上它的图缺的视频）。
 
+### 代码块画成图（接口 1.1）
+
+Markdown 里用代码块写的图（Mermaid 这类），插件画成一份 SVG，宿主放在原来的地方：
+
+```toml
+[diagrams]
+languages = ["mermaid"]        # 代码块开头写的语言，小写
+```
+
+```rust
+fn draw_diagram(request: DiagramRequest) -> Result<Diagram, String> {
+    let colors = Colors { ink: request.ink, paper: request.paper, accent: request.accent };
+    let d = draw(&request.source, request.width, &request.font_family, request.font_size, colors).map_err(|e| e.for_people())?;
+    Ok(Diagram { svg: d.svg, width: d.width, height: d.height })
+}
+```
+
+- 颜色、字体照 `request` 给的用，画出来才和正文是一套；换了深浅色宿主重画一遍。
+- SVG 里的字写成 `<text>`，不要用 `<foreignObject>`、`<script>`，不能引用外面的文件，最多 8 MB。比 `request.width` 宽的宿主整个缩小。
+- 源码写错了返回错误，说第几行、哪里不对，宿主显示源码和这句话。每次最多 5 秒。
+
 ## 宿主给的功能
 
 ### 读素材文件和缩略图
@@ -1221,9 +1430,43 @@ let bytes = read_asset(&a.id)?;          // 整个原文件
 let file = open_asset(&a.id)?;           // 或者拿句柄分段读：file.read(offset, len)
 let thumb = asset_thumbnail(&a.id)?;     // 缩略图（JPEG 或 PNG，长边不超过 480）
 let img = read_image(&a.id, 2048)?;      // 解好的图（接口 0.7），见「本机推理」
+let turn = asset_turn(&a.id);            // 在库里转过的方向（接口 1.1），没转过是 1
 ```
 
 只能打开这一次交给插件的素材，同时最多开 64 个，单次最多读 16 MB。大文件只按位置读要的部分。
+
+用户转了一张方向写不回文件的图（HEIC、WebP、GIF、相机 RAW 这些），原文件不动，SOOTY 看的时候再照记着的方向转一下。
+`read_image`、`asset_thumbnail` 给的已经是转好的；自己读原文件来解的（转格式、压缩这类），照文件里的 EXIF 方向转正以后，
+再照 `asset_turn` 转一下（1–8，和 EXIF 的 Orientation 一个写法），做出来的才和用户看到的一样。问过它的，SOOTY 当你交回来的文件已经转好了；
+没问的，从它生成的图（写了 `from`、没裁过）由 SOOTY 替你转。
+
+### 视频、音频里有什么（接口 1.1）
+
+编码、帧率、码率、色彩、声道，字幕、章节、标签，不用自己拆封装，问 SOOTY 就行：
+
+```rust
+match read_media_info(&asset.id) {
+    Ok(Some(info)) => {
+        let fps = info.video.as_ref().and_then(|v| v.fps);
+        let model = info.tag("com.apple.quicktime.model");   // 文件自己写着的标签，名字小写
+        …
+    }
+    Ok(None) => …     // 不是视频、音频，或者坏得打不开，再问也一样
+    Err(e) => …       // 现在问不了，后台分析里返回 Analysis::Retry(e)，下次启动再来
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `container`、`duration_ms`、`bit_rate` | 封装（`mp4`、`mov`、`matroska`、`mpegts`、`mp3`……）、时长、整个文件平均每秒多少比特 |
+| `video` | 放的那条画面，只有声音的是 `None`。`codec`、`profile`、`fourcc`，显示时的 `width`、`height`（转过、拉过的），存着的 `stored_width`、`stored_height` 和 `rotation`，`fps`、`bit_rate`、`bit_depth`、`chroma`、`alpha`、`interlaced`，颜色的 `primaries`、`transfer`、`matrix`、`full_range`、`hdr`（`pq`、`hlg`、`dolby-vision`），`timecode` |
+| `audio` | 几条声音，没挑过时放的那条排最前：`codec`、`profile`、`fourcc`、`sample_rate`、`channels`、`layout`（`stereo`、`5.1`）、`bit_depth`（无损的才有）、`bit_rate`、`language`、`title` |
+| `subtitles`、`chapters` | 文件里带着的字幕（`picture` 是一张张图，不是字）、章节 |
+| `tags` | 文件自己写着的标签，最多 64 个 |
+
+- 只能问这一次交给插件的素材。常见的几十种封装、编码都认，和 SOOTY 能放的一样多；一般几毫秒到几十毫秒，几十 GB 的文件也只读开头和结尾。
+- 各种名字都是小写的英文（`h264`、`hevc`、`aac`、`bt709`），没见过的照样给，别当错误。文件里没写的是 `None`，别替它猜。
+- `bit_rate` 说的是平均，说不准的（MPEG-TS、大多数 MKV 的一条轨）是 `None`。
 
 ### 读素材、改素材
 
@@ -1303,6 +1546,7 @@ role = "font-names"     # 字体文件里每款字体的 PostScript 名，逗号
 | `role` | 值 | SOOTY 拿它做什么 |
 | --- | --- | --- |
 | `font-names` | 字体文件里每款字体的 PostScript 名，逗号隔开 | 字体的「安装」按钮、`有:已安装` 认这台电脑上装没装 |
+| `font-families` | 字体文件里每款字体的家族名，逗号隔开，中文名、英文名都写上 | 文档里写的常是家族名（宋体、Calibri），照它认素材库里有没有这款 |
 | `font-version` | 字体的版本，字体里写的原样（`Version 2.003`） | 电脑上装着旧版时按钮是「更新」，装着新版时不覆盖 |
 | `font-license` | 许可的原文 | 指着「非商用」小签时显示 |
 | `font-personal` | 许可写着只能个人用、不能商用时写上（随便写什么），能商用的留空 | 「安装」旁边标「非商用」，不拦着装 |
@@ -1428,6 +1672,49 @@ forget("token");
 - 过了给的秒数就忘（最多 1 天）。键最长 64 字节，值最长 4096 字节；一个插件最多记 64 条，再记忘掉最早记的。
 - 用户的密钥这类填在设置里（`[[settings]]`），别存在这里。
 
+### 借系统里的字体（接口 1.1）
+
+文档里写着要「宋体」、文件却没带这款字体时，问宿主借一款：
+
+```rust
+let mut request = font_request("SimSun", &all_the_text);     // 字体名照文件里写的，后面是要用它写的字
+request.language = "zh-Hans".into();                         // 知道就写：同一个汉字各地的写法不一样
+if let Some(font) = find_system_font(&request) {
+    renderer.add_font(&font.data);                           // 一份 TrueType 或 OpenType 文件
+}
+```
+
+- 有同名的就给同名的（`exact` 是 true）；没有的，宿主照样子（`serif`、`monospace`、`weight`、`italic`）、语言和要写的字挑一款像的，字宽可能不一样。
+- 中日韩的字体很大，交回来的只有 `text` 里那些字，所以先把整份文档要用它写的字收齐再来要，一次最多 20000 个。交回来的那款里没有的字，拿剩下的再要一次。
+- 这台电脑上一个字都写不出来的返回 `None`。
+
+### 画彩色的表情（接口 1.1）
+
+表情的字体有几百兆，里面是一张张图、一层层颜色，借来也不好画。所以跟宿主要画好的，贴在字的位置上：
+
+```rust
+if let Some(e) = draw_emoji("👩‍🚀", 64) {                    // 照 64 像素的字号画，要画多大就要多大的
+    paste(&e.image, pen_x + e.x, baseline + e.y);           // 图的左上角在落笔的点右边、下面多少像素，y 一般是负的
+    pen_x += e.advance;                                     // 下一个字从这里开始
+}
+```
+
+- 样子和用户平时在这台电脑上看到的一样。没有这个表情、只有黑白样子的返回 `None`，照普通的字画。
+- 好几个字符连成一个的（肤色、旗子、一家人、键帽 1️⃣）整个传进来，别拆开；系统里没有连好的那个时，画成挨着的几个。
+- 图是透明底，颜色没有乘过不透明度，四周空着至少一个像素。字号最大 512。
+
+### 解文件里放的照片（接口 1.1）
+
+文档里放着手机拍的 HEIC 这种插件自己解不了的照片时，把那张图的内容交给宿主解：
+
+```rust
+let photo = decode_image(&heic, 2048)?;                     // 长边最多 2048 个像素，0 是原来那么大（最大 8192）
+```
+
+- 看内容认格式：JPEG、PNG、TIFF、WebP、BMP、GIF（第一帧）、HEIC、AVIF。JPEG、PNG 这些自己解更快。
+- 方向已经转正，颜色已经换成 sRGB，只缩小不放大。一次最多 64 MB。
+- 认不出来、坏了的，用户给这个文件填过密码的，返回错误。文件里多半还存着一张小图，拿它顶上。
+
 ### 本机 AI（接口 0.6）
 
 用 SOOTY「AI 搜索」的模型给素材打分，在用户电脑上算，不联网，清单里不用写什么：
@@ -1541,7 +1828,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 | 环境变量、子进程 | 只有 `SOOTY_LOCALE`，没有子进程 |
 | 改素材 | 只能改交给插件的素材 |
 | 内存 | 每个实例 512 MB |
-| 运行时间 | 缩略图、面板、预览、工作台的每次调用 15 秒，导入钩子 30 秒，命令、认网址 60 秒，后台分析、标签建议、认文字每次 2 分钟；联网的插件面板 60 秒，导入钩子 2 分钟，命令、后台分析、标签建议 5 分钟 |
+| 运行时间 | 代码块画成图 5 秒，缩略图、面板、预览、工作台的每次调用 15 秒，导入钩子 30 秒，命令、认网址 60 秒，后台分析、标签建议、认文字每次 2 分钟；联网的插件面板 60 秒，导入钩子 2 分钟，命令、后台分析、标签建议 5 分钟 |
 | 崩溃 | 只影响这一次调用。插件按 panic=abort 编译，一处 panic 这次调用就整个失败，读文件的代码不要 panic |
 | 日志 | `info("…")`、`warn("…")`、`log(LogLevel::Debug, "…")` 写到 SOOTY 的日志里 |
 
@@ -1558,14 +1845,14 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@1.0.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@1.1.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
 - JavaScript：`jco componentize`
 - Python：`componentize-py`
 
-组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`estimate-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`render-frame-with`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-text`、`font-file`、`read-text`、`render-segment`、`read-chapter`、`read-book-image`、`resolve`、`glance`、`studio-setup`、`compose`、`studio-mesh`、`studio-image` 28 个函数（用不到的返回错误；`analyze` 返回 `skip`，`open-preview`、`resolve` 返回 `pass`，`glance` 返回没有），导入 `host` 接口。
+组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`estimate-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`render-frame-with`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-picture`、`picture-icc`、`render-text`、`font-file`、`read-text`、`render-segment`、`read-chapter`、`read-book-image`、`resolve`、`glance`、`studio-setup`、`compose`、`studio-mesh`、`studio-image`、`read-document`、`read-page`、`render-page-area`、`read-page-image`、`render-sheet-object`、`read-columns`、`draw-diagram`、`read-mesh-extras`、`read-clip`、`shape-text`、`glyph-outlines`、`list-glyphs` 42 个函数（用不到的返回错误；`analyze` 返回 `skip`，`open-preview`、`resolve` 返回 `pass`，`glance` 返回没有），导入 `host` 接口。
 
 ### 用 C 写的库
 
@@ -1585,6 +1872,10 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 - 清单里的 `api` 写你用的那一版 SDK 的版本。比用户的 SOOTY 支持的新，用户那边会提示先更新 SOOTY；用不到新东西就不用追着升。
 - 1.0 和 0.29 的内容一样。0.1 到 0.29 的插件也照常能加载，不用重新编译，只是用不了后来的功能（每个功能要哪一版见上面各节，写着 0.x 的 1.0 都有）。
 - 从 0.x 升到 1.0：清单改成 `api = "1.0"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）。
+- 1.1 比 1.0 多了看图要的：图自己的颜色配置（`picture_icc`）、一个文件里好几张图（`image_pictures`、`render_picture`）、不完整的文件（`truncated()`）、素材在库里转过的方向（`asset_turn`）；看 3D 要的：清漆、绒、玻璃这些材质，第二套贴图坐标，款式（`variant`），原来哪边朝上（`up`），节点、骨架、变形和动画（`read_mesh_extras`、`read_clip`）；字体的字形和轮廓（`shape_text`、`glyph_outlines`、`list_glyphs`）、字体多高、给哪种语言做的（`.metrics(…)`、`.heights(…)`、`.language(…)`）；问视频、音频里有什么（`read_media_info`）。写全了 `ImageInfo`、`Model`、`MeshInfo`、`Instance`、`Material`、`TextureRef`、`FontFace` 的要补上新字段，用 `image_info(…)`、`model(…)`、`mesh_info(…)`、`.instance(…)`、`material(…)`、`texture_ref(…)`、`font_face(…)` 写的不用管。
+- 1.1 还多了读文字文件的 `file.text(…)`（编码不用自己认），和看文档要的：目录和页码（`read_document`）、页上的字和链接（`read_page`）、里面的图（`read_page_image`）、只画一块（`render_page_area`），要密码的文件（`Preview::Password`、`password()`），
+  借系统里的字体（`find_system_font`）、画彩色的表情（`draw_emoji`）、解文件里放的照片（`decode_image`），表格的行高、框线、条件格式、图表和图片（`render_sheet_object`）、成列地读（`read_columns`），代码块画成图（`[diagrams]`、`draw_diagram`）。
+  写全了 `Sheet`、`Cell`、`CellStyle` 的要补上新字段，用 `sheet(…)`、`Cell::text(…)`、`style()` 写的不用管。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
 
 ## 打包发布
