@@ -1,4 +1,4 @@
-/// SOOTY 插件接口 1.1。
+/// SOOTY 插件接口 1.2。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
@@ -8,6 +8,15 @@
 /// 版本规则：1.x 只加不改。出过的字段、函数不删、不改名、不改类型、不改意思；会多出来的只有新字段、新函数、插件能交回来的新种类。
 /// 照 1.0 编的插件在以后每个 1.x 的 SOOTY 里照常能用，不用重新编译：新字段的零值（0、false、空的、none）都和没有这个字段时一个意思。
 /// 0.1 到 0.29 的插件也照常能加载（旧接口在 v0.1/ 到 v0.29/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+///
+/// 1.2 比 1.1 多了工作台的几样，都在 studio 里：整套布光（stage 的 rig）、东西站在一处布景里（stage 的 set）、预览上能拖的把手（stage 的 handles）、
+/// 地面的倒影（floor 的 reflection）、画面倾斜（camera 的 roll）、表面的颗粒和釉（surface 的 feel）、屏幕往一头糊下去（surface 的 haze）；
+/// 画每一帧时告诉插件整条时间线多长（frame 的 total-ms）；四种参数：带单位的滑块（dial）、灯的方向（sun）、对焦在一点上（spot）、一段渐变（gradient），
+/// 标了 keyframes 的颜色一路渐变过去，小图格子能排上电脑里的桌面壁纸（swatch-set 的 wallpapers）；
+/// 几段现成的片子（setup 的 films），跟着录屏里的动作走的运镜（camera-move 的 follow），数字参数刚才的值（setup 的 trails）；
+/// 右边那一栏能分页（setup 的 pages、icons），小图能指定从哪看（setup 的 thumbs）。
+/// 还有滤镜（清单的 [[looks]]，read-look、look-colors）：插件只给配方（一张颜色表、几个数），宿主自己画，
+/// 预览、放大以后的一块块、缩略图、拖出去的那份画出来都一样。
 ///
 /// 1.1 比 1.0 多了 3D 模型的几样：清漆、绒、玻璃、虹彩这些材质（material 的 clearcoat、sheen、transmission 这些），第二套贴图坐标（texture-ref 的 uv-set），
 /// 换款式（model 的 variants），一层层的节点、骨架和动画（model 的 nodes、skins、clips，read-mesh-extras、read-clip）：
@@ -76,7 +85,7 @@
 /// 只画一块（render-page-area）、里面的图（read-page-image）；要密码的文件（preview 的 password、宿主接口的 password）；
 /// 借系统里的字体（宿主接口的 find-system-font）、画彩色表情（宿主接口的 draw-emoji）、解文件里放的 HEIC 照片（宿主接口的 decode-image）；表格的行高、藏起来的行列、框线、换行、条件格式、图表和图片
 /// （sheet、cell、cell-style 的新字段，render-sheet-object）和整列地读（read-columns）；把代码块画成图（清单 [diagrams]，draw-diagram）。
-package sooty:plugin@1.1.0;
+package sooty:plugin@1.2.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -1500,6 +1509,20 @@ interface types {
         height: f32,
     }
 
+    /// 一种滤镜怎么画（接口 1.2 起），read-look 用。颗粒、光晕多大都照 36 毫米宽的底片算，图多大、放大多少看着都一样
+    record look-recipe {
+        /// 照哪种画法，空的是 film：
+        /// film 胶片（颜色照 look-colors 给的表，加上光晕、颗粒、暗角），自己带着颜色的 cyanotype 蓝晒，wet-plate 湿版，halftone 四色印刷的网点，riso 孔版，copier 复印，vhs 录像带。
+        /// 宿主不认得的用不了
+        kind: string,
+        /// 几个数，名字和值，只有 film 用。不认得的名字不管，太大太小的收到能画的范围里，没写的照括号里最后那个数：
+        /// grain 颗粒多重（彩色负片 4–12，推冲的黑白片 20；0），clump 一团颗粒多大（微米；7），mono 是 1 时颗粒不分颜色（黑白片；0），
+        /// gamma 颗粒跟着反差放大多少（黑白片 2.8–3.1；2.6），halation 灯边那圈光晕多重（夜里的灯 2.6，一点点 0.07；0），
+        /// near.r、near.g、near.b 和 far.r、far.g、far.b 是光晕贴着灯的一圈、散开的一圈是什么颜色（红的），
+        /// bloom 亮处的柔光（0–1；0），vignette 四角多暗（0–0.9；0）
+        params: list<tuple<string, f32>>,
+    }
+
     /// 给一个素材建议的一个标签（接口 0.6 起）
     record tag-suggestion {
         /// 标签名，是写进素材库的数据，不要跟着界面语言变。宿主会去掉首尾的空白；和素材库里已有的标签只差大小写的，
@@ -1983,6 +2006,9 @@ interface studio {
         time-ms: option<u32>,
         /// 预览、拖动中、参数的小图时是 true，插件可以画得粗一点（少采样、不加颗粒）；导出时是 false
         draft: bool,
+        /// 接口 1.2 起：整条时间线多长（毫秒），没有时间轴是 none。用户能把它拉长，不一定和 studio-setup 里给的一样；
+        /// 从头走到尾的东西（进度条、慢慢亮起来的光）照它算
+        total-ms: option<u32>,
     }
 
     /// 右边那一栏的一个参数。宿主一直给值：用户没动过时 arg 读到的是默认值
@@ -2002,8 +2028,9 @@ interface studio {
         /// 接口 0.22 起：能记机位点。有时间轴时用户在进度条上记几个时刻（机位点），每个点记下所有标了 keyframes 的参数在那一刻的值，
         /// 常用镜头（shots）换过的、参数里没有的 id 也一起记。播放、导出时宿主照时刻在前后两个点之间插出中间的值
         /// （先慢、再快、再慢），compose 里 arg 读到的就是插出来的值；第一个点之前、最后一个点之后停在那个点上。
-        /// 一个点都没有时照常读用户调的值。能插的是数：number、orbit、focus、zoom、pan 和逗号分开的几个数
-        /// （orbit 左右的范围是一整圈时绕近的那边）；别的种类标了也不插，读到的是前面那个点记下的值。
+        /// 一个点都没有时照常读用户调的值。能插的是数：number、orbit、focus、zoom、pan、dial、sun、spot 和逗号分开的几个数
+        /// （orbit、sun 左右的范围是一整圈时绕近的那边）；清单的 api 写 1.2 以上时 color 也插，中间的颜色照人眼看着均匀的走。
+        /// 别的种类标了也不插，读到的是前面那个点记下的值。
         /// studio-setup 里读到的是用户调的值，不是插出来的
         keyframes: bool,
         /// 接口 0.22 起：放进右边那一栏的哪块卡片，写的是卡片的标题（插件按界面语言给，比如「设备」「镜头」「背景」）。
@@ -2062,6 +2089,59 @@ interface studio {
         /// 宿主照 cover 画成方的。arg 读到选中的 value；swatch-set 的 user-image 是 true 时宿主在最后补一格放用户自己的图
         /// （从电脑里选，或者从素材库、访达拖到这一格上），选了它 arg 读到「own」，插件用 texture 的 user-image(这个参数的 id) 画那张图
         swatches(swatch-set),
+        /// 接口 1.2 起：带单位的滑块（焦距、光圈、色温这类），见 dial。arg 读到数，不带单位
+        dial(dial),
+        /// 三维（接口 1.2 起）：灯从哪个方向照过来，左右、上下两个角度（弧度），各给范围和默认值（step 不用）。角度和 orbit 一样算：
+        /// 左右从 +z 那边往 +x 那边是变大，上下往上抬是变大，左右的范围是一整圈时能接着转。宿主在右边那一栏画一个小球，拖着球上的灯改。arg 读到「左右,上下」
+        sun(tuple<number-range, number-range>),
+        /// 三维（接口 1.2 起）：在预览上点一下对焦，记的是点中的那一点，转相机、换焦距以后还对在它上面（focus 记的是离相机多远，相机一动就不在那了）。
+        /// arg 读到四个数「x,y,z,k」：k 是 0 时照插件自己挑的那一点（没点过是「0,0,0,0」），是 1 时对在 (x, y, z)（舞台里的坐标）；
+        /// 记了 keyframes 的从一点换到另一点时 k 可能在中间，对焦的点 = 插件自己挑的 × (1 - k) + (x, y, z)
+        spot,
+        /// 接口 1.2 起：一段渐变（背景这类），见 gradient-set。宿主画形状、色标条、角度盘和一排现成的，拖色标、点空处加、往下拖出去删。
+        /// arg 读到「形状,角度,颜色@位置,颜色@位置…」，比如「linear,90,1F8A4C@0,FFFFFF@1」，形状是 gradient-form 的名字。
+        /// 画的时候写成底纹（shader）：种类是 gradient，见 PLUGINS.md 的「渐变」
+        gradient(gradient-set),
+    }
+
+    /// 渐变的参数（接口 1.2 起）
+    record gradient-set {
+        value: gradient,
+        /// 从素材里取的颜色（0xRRGGBBAA），宿主拿它们配出几段放在现成的前面；空的没有这一排。
+        /// 给四个时依次是浅的底、主色、第二个颜色、最亮的
+        %from: list<u32>,
+    }
+
+    record gradient {
+        form: gradient-form,
+        /// 度，0 是往右，90 是往下
+        angle: f32,
+        /// 1 到 8 个颜色，offset 从 0（开头）到 1（末尾）。在 OKLab 里混，中间不发灰；透明度不用
+        stops: list<gradient-stop>,
+    }
+
+    enum gradient-form {
+        /// 只有第一个颜色
+        solid,
+        /// 一头到另一头，照 angle 指的方向走
+        linear,
+        /// 从圆心往外，圆心往 angle 的反方向偏一点
+        radial,
+        /// 绕一圈再绕回来，从 angle 开始
+        conic,
+        /// 几团颜色混在一起
+        soft,
+        /// 整个透明
+        clear,
+    }
+
+    /// 带单位的滑块（接口 1.2 起）
+    record dial {
+        range: number-range,
+        /// 数怎么写给用户看：里面的「{}」换成数，比如「{} mm」「f/{}」「{} K」「{}°」。空的只写数
+        unit: string,
+        /// 照倍数走：滑块上每一截、两个 keyframes 之间都是乘同样的倍数（24 到 200 的焦距这类，小的地方要细）。min 要大于 0
+        by-ratio: bool,
     }
 
     /// 小图格子（接口 0.21 起），最多 24 格
@@ -2071,6 +2151,9 @@ interface studio {
         value: string,
         /// 最后补一格「用自己的图」
         user-image: bool,
+        /// 接口 1.2 起：把用户电脑上的桌面壁纸也排进来（现在用着的那张最大，后面是系统自带的），挑了一张和放一张自己的图一样，arg 读到「own」。
+        /// user-image 也得是 true；value 写「own」、用户还没挑过时放现在的桌面
+        wallpapers: bool,
     }
 
     record swatch {
@@ -2086,7 +2169,8 @@ interface studio {
     record area-range {
         /// 交来的第几张（piece 的 slot）。没有这张时宿主不画这个参数
         slot: u32,
-        /// 框的宽高比：照像素算的宽除以高（截图放进屏幕时就是屏幕的宽高比）。宿主拉角、交回的框都照它
+        /// 框的宽高比：照像素算的宽除以高（截图放进屏幕时就是屏幕的宽高比）。宿主拉角、交回的框都照它。
+        /// 接口 1.2 起可以是 0：宽高随便拉，框不出图的边（圈出图上的一块来用）
         aspect: f32,
         /// 默认的框：左、上、右、下
         value: tuple<f32, f32, f32, f32>,
@@ -2147,9 +2231,43 @@ interface studio {
         timeline: option<timeline>,
         /// 导出尺寸，第一个是默认的，最多 16 个。空的时宿主给长边 2048、4096 像素两种
         presets: list<preset>,
-        /// 接口 0.22 起：几种现成的运镜，最多 8 个，见 camera-move。有时间轴、有标了 keyframes 的参数时宿主在右边那一栏排成一排简笔图标，
+        /// 接口 0.22 起：几种现成的运镜，最多 12 个，见 camera-move。有时间轴、有标了 keyframes 的参数时宿主在右边那一栏排成一排简笔图标，
         /// 点一下把进度条上的机位点换成它的
         moves: list<camera-move>,
+        /// 接口 1.2 起：几段现成的片子，最多 6 段，见 ready-film。有 moves 的插件才用给
+        films: list<ready-film>,
+        /// 接口 1.2 起：右边那一栏翻着看，最多 8 页，见 panel-page。少于两页的照老样子，几块卡片接着往下排
+        pages: list<panel-page>,
+        /// 接口 1.2 起：styles 的小图照这里写的画，见 thumbs。没写的画现在这个样子
+        thumbs: list<thumbs>,
+        /// 接口 1.2 起：分了页的，开关那一行左边的简笔图标：(参数 id, 图标)，图标和 shot 的一样，最多 16 个。没写的只有名字
+        icons: list<tuple<string, string>>,
+        /// 接口 1.2 起：要知道刚才在动的数字参数（number、dial）的 id，最多 8 个。写在这里的，正动着时（时间轴上走着、用户拖着滑条）
+        /// arg 读「参数 id.past」是它刚才的值：最近 0.4 秒里 24 个，用逗号隔开，头一个是六十分之一秒以前的，越往后越早；停下来 0.4 秒以后读不到了。
+        /// 只在动的时候才有的样子（折叠屏开合时糊开、动得快时的拖影）照它算，不用自己记上一帧：导出、拖进度条时同一刻读到的一样
+        trails: list<string>,
+    }
+
+    /// 右边那一栏的一页（接口 1.2 起）：顶上一排小图标，点哪个只看哪一块卡片，不用往下滚。
+    /// 没有写进哪一页的参数跟在第一页后面；一页里的参数都不显示时这一页也不显示
+    record panel-page {
+        /// 哪块卡片，写的是参数的 group。它也是这一页的名字
+        group: string,
+        /// 简笔图标，和 shot 的一样：24×24 的格子里一条 SVG 路径，只描线
+        icon: string,
+    }
+
+    /// 一个 styles 参数的小图怎么画（接口 1.2 起）：机型从背面看才分得出、灯照着正面才看得清，这类和眼前的机位无关的用它
+    record thumbs {
+        /// 哪个参数
+        param: string,
+        /// 一行几张，2–5
+        columns: u32,
+        /// 小图的宽 / 高，0.4–2.5。手机写 0.7 这种竖的，笔记本写 1.4 这种横的
+        aspect: f32,
+        /// 画小图时换掉的参数值：(参数 id, 值)，最多 16 个。没写到的照现在的。
+        /// 值写空的是「选了这一格它会回到默认」：换一套灯，灯的方向、亮度都跟着换
+        values: list<tuple<string, string>>,
     }
 
     record timeline {
@@ -2179,6 +2297,10 @@ interface studio {
         keys: list<move-key>,
         /// true 时 keys 里的数是加在用户点下去那一刻调的值上的（几个数的逐个加），从用户摆好的角度起动；false 是直接换成这些值
         relative: bool,
+        /// 跟着录屏里的动作走（接口 1.2 起）：true 时 keys 正好两个，头一个是看全的样子，第二个是推近看动作的样子，at 不用管。
+        /// 用户点下去，宿主看一遍录屏（主素材是视频才有这个运镜），哪里有人在点、在打字就在那一刻推过去，做完了再拉远，
+        /// 值里的「{x}」「{y}」换成那个地方在素材画面上的位置（左上角是 0，右下角是 1）
+        follow: bool,
     }
 
     record move-key {
@@ -2186,6 +2308,37 @@ interface studio {
         at: f32,
         /// 这个点上的值：(参数 id, 值)，和 shot 的 values 一样（可以有参数里没有的 id），最多 8 个。没写到的标了 keyframes 的参数用用户调的值
         values: list<tuple<string, string>>,
+    }
+
+    /// 一段现成的片子（接口 1.2 起）：几镜接起来，比如转过来、推近、停在正面。用户点一下，整条换成它的几镜，画的还是用户自己的素材：
+    /// 有几张不一样的就照先后分给各镜，比镜数多的从头再来一遍；录屏一镜镜接着往下放。光、背景这些全片共用的不动
+    record ready-film {
+        /// 名字，插件按界面语言给
+        name: string,
+        /// 1 到 12 镜，照先后。有一镜不合格的整段不要
+        scenes: list<film-scene>,
+    }
+
+    record film-scene {
+        /// 这一镜多长，300 毫秒到 60 秒
+        duration-ms: u32,
+        /// 机位点，和 camera-move 的一样，at 占这一镜的几成。1 个是停着不动，2 到 16 个照着走；几个点上都一样的值不打关键帧。
+        /// 没写到的参数用用户调的值
+        keys: list<move-key>,
+        /// 和下一镜怎么接，最后一镜的不看
+        join: scene-join,
+    }
+
+    /// 两镜怎么接（接口 1.2 起），数是多少毫秒（最多 3000），不改两镜的长短
+    variant scene-join {
+        /// 直接切
+        cut,
+        /// 下一镜渐渐盖上来
+        dissolve(u32),
+        /// 暗下去，下一镜从黑里出来
+        through-black(u32),
+        /// 镜头连着走过去：这一镜的机位滑到下一镜的。两镜的素材不一样时当 dissolve
+        glide(u32),
     }
 
     record preset {
@@ -2263,7 +2416,9 @@ interface studio {
         /// 插件自己画的图，键插件自己起：宿主没有这个键的图时调 studio-image 要，键一样就当成同一张图
         image(string),
         /// 接口 0.21 起：用户在小图格子（param-kind 的 swatches，给的是那个参数的 id）里放的自己的图，宿主解码、转正，
-        /// 按要画多大取合适的大小。还没放图时画成透明的
+        /// 按要画多大取合适的大小。还没放图时画成透明的。接口 1.2 起 arg 读「参数 id.aspect」是那张图的宽高比（宽 / 高）；
+        /// 三维场景里贴在屏幕（screen）上时，还没放、没选着自己的图就先放那个 node 的 slot 那张素材，
+        /// 用户往这块屏幕上拖一张图就放进这个参数
         user-image(string),
         /// 接口 0.21 起：宿主现画的底纹，见 shader。照这一层的框画（fit 不管），放多大都清楚
         shader(shader),
@@ -2280,7 +2435,8 @@ interface studio {
     /// 宿主现画的底纹（接口 0.21 起）：几种现成的动态背景，照开源的 Paper Shaders（https://shaders.paper.design ，Apache-2.0）改写，
     /// 宿主照要画多大现画。插件只给种类、颜色、参数和时刻，不用带图。
     /// 一层的框当成 240 个像素高的画布（宽照比例），网格渐变这类照 cover 铺满，流纹这类 100 个像素一格。
-    /// 种类、每种的颜色和参数见 PLUGINS.md 的「现成的底纹」；认不得的种类画成第一个颜色，没给的参数用默认值，认不得的不管
+    /// 种类、每种的颜色和参数见 PLUGINS.md 的「现成的底纹」；认不得的种类画成第一个颜色，没给的参数用默认值，认不得的不管。
+    /// 接口 1.2 起布景（stage 的 set）的种类也能写在这里：画成一张看得出墙、地的小图，给用户挑的时候用
     record shader {
         /// mesh-gradient、static-mesh-gradient、warp、grain-gradient、neuro-noise
         kind: string,
@@ -2474,13 +2630,64 @@ interface studio {
         backdrop: fill,
         /// 接口 0.21 起：画在三维场景后面的一张二维画面（墙纸、照片这类），盖在 backdrop 上面，见 scenery
         scenery: option<scenery>,
-        /// 环境光绕竖轴转多少（弧度，从上往下看逆时针），反光跟着转。环境光是拍产品的摄影棚：0 时主光在左前上方（+z 是前），
-        /// 前方偏右、略高的 (0.42, 0.38, 1) 方向有一道斜的长条光，朝 +z 的屏幕上反出的就是它。想让它正好反在屏幕上，照这个方向算转多少
+        /// 环境光绕竖轴转多少（弧度，从上往下看逆时针），反光跟着转。没写 rig 时环境光是宿主自带的摄影棚：0 时主光在左前上方（+z 是前），
+        /// 正前方左右各 60 度里没有灯，屏幕上反不出灯来，截图里的黑还是黑的。想要一道反光，写 rig，照屏幕的镜面方向放一块细长的灯
         env-yaw: f32,
         /// 曝光，0 是不加不减，每加 1 亮一倍
         exposure: f32,
         /// 最多 256 个
         nodes: list<node>,
+        /// 接口 1.2 起：整套布光，换掉宿主自带的摄影棚。每一帧都能不一样，不会慢；none 是宿主自带的
+        rig: option<rig>,
+        /// 接口 1.2 起：东西站在里面的布景，有墙有地：一间圆棚（cove、cove-layers、cove-lights）、棚里一个圆台（podium）、
+        /// 一张桌子（desk、desk-wood、desk-stone、desk-concrete、desk-sand）。宿主现画，跟着相机走，影子（floor）落在它的地上，墙和地的颜色照到东西身上。
+        /// 写法和底纹（shader）一样，只是 time 不用；种类、颜色、参数见 PLUGINS.md 的「布景」。有它就不画 backdrop、scenery
+        set: option<shader>,
+        /// 接口 1.2 起：预览上能直接拖的把手，最多 8 个。只在预览上有，导出的图和片子里没有
+        handles: list<handle>,
+    }
+
+    /// 预览上的一个把手（接口 1.2 起）：浮在东西旁边的一小根白条，拖着它改一个参数，比如拖着屏幕的上沿开合笔记本。
+    /// 指着画面时宿主才画出来，拖着时旁边写着参数现在的数
+    record handle {
+        /// 改哪个参数：setup 里的一个 number、dial
+        param: string,
+        /// 这一帧参数是多少：把手停在 path 上的这里
+        value: f32,
+        /// 白条朝哪边长：沿着的那条边的方向，不用归一化
+        along: tuple<f32, f32, f32>,
+        /// 参数从小到大，把手各在哪：参数的数、x、y、z，2–256 处，中间的宿主连成直线。
+        /// 拖多远改多少照它在画面上走的路算，把手才跟着手走
+        path: list<tuple<f32, f32, f32, f32>>,
+    }
+
+    /// 布光（接口 1.2 起）：四周一圈从下到上渐变的墙，加几块柔光箱。颜色都是线性的 r、g、b，0 是全黑，能大于 1
+    record rig {
+        /// 脚下、平视、头顶三处墙的颜色，0–4
+        ground: tuple<f32, f32, f32>,
+        horizon: tuple<f32, f32, f32>,
+        zenith: tuple<f32, f32, f32>,
+        /// 屏幕照亮四周（键盘、机身、地面）多少：1 是照屏幕真的亮度算，0 不照，最多 32。
+        /// 四周很暗、屏幕当主灯的画面写到 10 上下，颜色也会浓一点
+        screens: f32,
+        /// 最多 8 块
+        lights: list<light>,
+    }
+
+    /// 一块柔光箱：长方形的、发光的面。env-yaw 转的时候跟着转
+    record light {
+        /// 从场景正中朝着灯的方向，不用归一化。横边是水平的，灯在正上、正下时横边沿 x
+        toward: tuple<f32, f32, f32>,
+        /// 半宽、半高：张角一半的正切，0.005–3。越大照出来的影子越软
+        half: tuple<f32, f32>,
+        /// 绕着朝向转多少（弧度）
+        tilt: f32,
+        /// 横、竖两个方向从多大的比例开始往边上暗下去，0–1，1 是硬边。光滑的面上反出来的边软不软看它
+        edge: tuple<f32, f32>,
+        /// 多亮、什么颜色，0–20
+        color: tuple<f32, f32, f32>,
+        /// 离得多近：场景的半径除以灯到场景的距离，0 是很远，最多 0.6。近的灯照平的面，靠近灯的那头亮、另一头暗
+        close: f32,
     }
 
     /// 三维场景后面的二维画面（接口 0.21 起）。宿主照 cover 把它铺满画面（等比缩放、居中、多的裁掉），不跟着相机走，
@@ -2499,6 +2706,8 @@ interface studio {
         /// 竖直方向的视角（弧度）；0 是正交相机，画面高 ortho-height
         fov-y: f32,
         ortho-height: f32,
+        /// 接口 1.2 起：绕着看的方向转多少（弧度），正的是相机顺时针歪，画面里的东西逆时针歪。0 是端平
+        roll: f32,
     }
 
     /// 景深
@@ -2522,6 +2731,16 @@ interface studio {
         ambient: f32,
         /// 环境光的影子散多开
         ambient-size: f32,
+        /// 接口 1.2 起：地面上的倒影，none 是没有
+        reflection: option<reflection>,
+    }
+
+    /// 地面上的倒影（接口 1.2 起）
+    record reflection {
+        /// 多实，0–1
+        strength: f32,
+        /// 多糊：0 像镜子，1 像磨砂的
+        blur: f32,
     }
 
     record node {
@@ -2530,7 +2749,7 @@ interface studio {
         /// 4×4 矩阵，16 个数，列优先
         transform: list<f32>,
         surface: surface,
-        /// 这块画的是哪张素材（piece 的 slot），用户能在预览上把它换成别的
+        /// 这块画的是哪张素材（piece 的 slot），用户能在预览上把它换成别的。屏幕上贴的是 user-image 的见那里
         slot: option<u32>,
         casts-shadow: bool,
     }
@@ -2544,6 +2763,35 @@ interface studio {
         screen: option<screen>,
         /// 透明（玻璃这类），透明度照 color 的
         blend: bool,
+        /// 接口 1.2 起：表面的颗粒、釉、绒光，none 是一片均匀的面
+        feel: option<feel>,
+        /// 接口 1.2 起：screen 上的图往一头糊下去、暗下去，none 是整块都清楚
+        haze: option<haze>,
+    }
+
+    /// 屏幕上的图从一头到另一头越来越糊、越来越暗（接口 1.2 起），比如折叠屏开合时翻过来的那半。玻璃上的反光还是清楚的
+    record haze {
+        /// 屏幕上的两点，照网格的贴图坐标算（左上 (0, 0)、右下 (1, 1)）：在 start 那头和它外面不变，越往 end 越重，到 end 和它外面最重。糊匀着加，暗先慢后快（照走了几成的平方）
+        start: tuple<f32, f32>,
+        end: tuple<f32, f32>,
+        /// end 那头糊多少：高斯模糊的标准差占 start 到 end 那么长的几成，0–0.5。屏幕外面当成黑的，糊开的边会暗下去
+        blur: f32,
+        /// end 那头暗多少，0–1，1 是全黑
+        dim: f32,
+    }
+
+    /// 同样的颜色、粗糙度，喷砂的铝、磨砂玻璃、陶瓷、硅胶看着不一样（接口 1.2 起）。颗粒宿主现算，不用贴图；全是 0 就是一片均匀的面
+    record feel {
+        /// 颗粒多大，照网格自己的长度量，0–1000；0 是没有颗粒。画面上小得看不清时并进粗糙度里，转动、推远都不会闪
+        grain: f32,
+        /// 颗粒的起伏多陡（坡度的均方根），0–1。粗糙度是远看的样子，颗粒从里面分出来，不会更糙
+        relief: f32,
+        /// 上面再盖一层透明的（亮面玻璃、釉）多实，0–1
+        coat: f32,
+        /// 盖着的那层的粗糙度，0–1；0 是和底下的一样
+        coat-roughness: f32,
+        /// 绒光：斜着看泛一层柔的亮（硅胶、织物），0–1
+        soft: f32,
     }
 
     record screen {
@@ -2684,7 +2932,7 @@ interface host {
 
 world plugin {
     import host;
-    use types.{asset, asset-patch, image, thumbnail, command-result, size-estimate, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, mesh-extras, model-track, texture-data, image-area, text-run, text-image, shape-run, shaped-text, glyph-outline, font-glyphs, text-line, frame-options, book-block, document, page-content, page-area, column-data, diagram-request, diagram};
+    use types.{asset, asset-patch, image, thumbnail, command-result, size-estimate, analysis, panel-content, preview, suggest-result, cell-range, cell, mesh, mesh-extras, model-track, texture-data, image-area, text-run, text-image, shape-run, shaped-text, glyph-outline, font-glyphs, text-line, frame-options, book-block, document, page-content, page-area, column-data, diagram-request, diagram, look-recipe};
     use host.{file};
     use web-types.{web-page, resolved, web-post};
     use studio.{piece, frame, setup, scene};
@@ -2850,6 +3098,15 @@ world plugin {
     /// 能力 diagrams（接口 1.1 起）：清单 [diagrams] 里声明了语言的，把 Markdown 里这种语言的代码块画成图。
     /// 源码写错了返回错误（按界面语言写，说第几行），宿主显示源码和这句话。最多 5 秒
     export draw-diagram: func(request: diagram-request) -> result<diagram, string>;
+
+    /// 能力 looks（接口 1.2 起）：清单 [[looks]] 里的这一种滤镜（look 是它的 id）怎么画。头一次用到时问一次，宿主自己记着；
+    /// 用户给一张图上了它，配方就存进他的素材库：以后插件拿掉了、改了配方，那张图还是上的时候的样子。最多 5 秒
+    export read-look: func(look: string) -> result<look-recipe, string>;
+
+    /// 能力 looks（接口 1.2 起）：这一种滤镜的颜色表：n×n×n 格，一格三个字节（红、绿、蓝），里外都是 sRGB，红走得最快、蓝最慢
+    /// （和 .cube 文件的先后一样）。n 是 2 到 65，宿主照有多少字节算出来，33 就够细，格子中间宿主自己插。
+    /// 不换颜色的（几个数就画得出来的）给空的。最多 5 秒
+    export look-colors: func(look: string) -> result<list<u8>, string>;
 
     /// 能力 resolver（接口 0.12 起）：认出这个网页上的视频、图片，交回下载地址。用户把网址交给 SOOTY 时，
     /// 宿主按清单 [resolver] 挑插件调它。插件只认网页、问网站要地址，不下载文件：文件由宿主下载、合成、导入。

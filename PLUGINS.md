@@ -21,6 +21,7 @@ my-plugin/
 | 预览 | `[preview]` | `open_preview` 加上画的函数 | 插件说文件是什么样，缩略图和预览由宿主来画（字体还能交一份装进系统的，0.28；书按章交段落、排版归宿主，0.29；分页的文档能找字、选字，1.1） | 0.5 起，见「预览」 |
 | 标签建议 | `[suggest]` | `suggest_tags` | 用户要建议标签时，给出候选 | 0.6 |
 | 代码块画成图 | `[diagrams]` | `draw_diagram` | 看 Markdown 时，把清单里的语言（Mermaid 这类）的代码块画成图 | 1.1 |
+| 滤镜 | `[[looks]]` | `read_look`、`look_colors` | 看图时底下那一排滤镜里多出清单里写的几种。插件只交配方，宿主来画 | 1.2 |
 | 认图里的文字 | `[text-reader]` | `read_text` | 用户选了用这个插件认字时，后台把图一张张交过来 | 0.7 |
 | 认网址 | `[resolver]` | `resolve` | 用户把清单里写的网址交给 SOOTY 时，插件交回网页上视频、图片的下载地址（网页是一条帖子时交回整条帖子，0.23；长文按段写，0.24；先存小份，0.25；点了「存」先看一眼，0.26；会动的照片，0.27） | 0.12 |
 
@@ -51,10 +52,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.1.4" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.2.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v1.1.x` 对应清单里的 `api = "1.1"`。
+SDK 版本号的前两位就是插件接口的版本：`v1.2.x` 对应清单里的 `api = "1.2"`。
 
 ### 2. 清单
 
@@ -63,7 +64,7 @@ SDK 版本号的前两位就是插件接口的版本：`v1.1.x` 对应清单里�
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "1.1"
+api = "1.2"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -124,12 +125,12 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"1.1"` |
+| `api` | 用的接口版本，比如 `"1.2"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
 | `summary` | 一句话简介，十几个字，说它让 SOOTY 多了什么。插件中心和「已安装」的清单上一个插件只有一行，就显示这句。不写取说明的第一句 |
-| `category` | 分类：`formats`（缩略图、预览）、`info`（字段、后台分析、面板）、`ai`（用模型认东西、写东西）、`organize`（打标签、转格式这类整理）、`create`（在工作台里把几张素材做成一张新图的）。不写按能力猜，有工作台命令的算 `create` |
+| `category` | 分类：`formats`（缩略图、预览）、`info`（字段、后台分析、面板）、`ai`（用模型认东西、写东西）、`organize`（打标签、转格式这类整理）、`create`（在工作台里把几张素材做成一张新图的、滤镜）。不写按能力猜，有工作台命令、带滤镜的算 `create` |
 | `lang` | 清单本身用哪种语言写的，比如 `"zh-CN"`，见「多语言」 |
 
 再加上每种能力自己的一节（`[thumbnail]`、`[[commands]]`…，见下面）和 `[i18n.<语言>]` 翻译。
@@ -156,15 +157,17 @@ logo = '''<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">…</svg
 logo-dark = '''<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">…</svg>'''    # 深色主题用的
 cover = '''<svg viewBox="0 0 240 110" xmlns="http://www.w3.org/2000/svg">…</svg>'''     # 装了以后是什么样
 cover-dark = '''<svg viewBox="0 0 240 110" xmlns="http://www.w3.org/2000/svg">…</svg>'''
+cover-image = "UklGR…"                    # 封面：一张图，WebP 或 PNG 的 base64
 ```
 
-都可以不写。写了 `logo` 的，插件页、插件中心画它，没写的画上面的 `icon`；`cover` 用在推荐插件的卡片上半那一块。这一节只是清单，不用升接口版本，不认得它的旧版 SOOTY 照旧画图标。
+都可以不写。写了 `logo` 的，插件页、插件中心画它，没写的画上面的 `icon`；`cover` 用在推荐插件的卡片上半那一块，`cover-image` 画在插件自己那一页的顶上。这一节只是清单，不用升接口版本，不认得它的旧版 SOOTY 照旧画图标。
 
 - **只画东西本身**：底子（中性的纸色）、圆角、右上角几圈线都由 SOOTY 画，所有插件一个样子。`logo` 透明底，`viewBox` 是 `0 0 100 100`，东西放在正中、占八成左右，四周留出线的地方；很小（24 点以下）时不画线、东西放大一点，太细的笔画会糊，少用。
 - **主题色**：写成 `#RRGGBB`。角上的线用它（浅色、深色主题下各自调亮调暗），logo 里挑一处点缀也用这个颜色，别的地方用中性的颜色，不要整块铺满。不写的线是冰蓝的。
 - **小画**：`cover` 的 `viewBox` 是 `0 0 240 110`，透明底，画装了以后是什么样（前后对比、多出来的信息这类）。不要写字：画里不能有文字元素，非写不可的转成路径，挑哪种语言都看得懂的（数字、格式名）。
+- **封面**：`cover-image` 是渲染图、照片这类 SVG 画不了的东西，透明底，横着放（1.7 比 1 左右），600 像素宽就够清楚。底子和东西后面的墙、脚下的台面由 SOOTY 画，浅色、深色主题用的是同一张。和小画一样不要写哪种语言的字。base64 以后不超过 64 KB，能换行。
 - **深色**：`logo-dark`、`cover-dark` 给深色主题用，不写用浅色的那张。logo 里要把两样东西「切开」的描边用纸色：浅色 `#F5F7F9`、深色 `#2A2F37`。
-- **只能有形状和颜色**：不能有 `<script>`、`<image>`、`<text>`、`<style>`、`<foreignObject>`、链接，`href`、`url()` 只能指向同一张图里的 `#id`；每张不超过 64 KB。写了不让用的东西或者颜色写错了，那一样当没写。
+- **SVG 里只能有形状和颜色**：不能有 `<script>`、`<image>`、`<text>`、`<style>`、`<foreignObject>`、链接，`href`、`url()` 只能指向同一张图里的 `#id`；每张不超过 64 KB。写了不让用的东西或者颜色写错了，那一样当没写。
 - 改了要升插件的版本号（清单是打进插件包的）。
 
 ## 能力
@@ -458,7 +461,11 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     用 `swatches(vec![swatch(值, 名字, 小样), ..], 默认值, 能不能放自己的图)` 写，最多 24 个。小样是一张二维画面（`Canvas`，画成正方形的最好），
     宿主画一次就留着，不跟着别的参数变；最多 200 层，只能用你自己画的图（`Layer::image`、`Fill::Pattern`）和现成的底纹（`Layer::shader`），不能用交来的素材。
     能放自己的图的，最后一格是「+」：用户选一张图（或者把图拖到这一格上），这个参数读到 `OWN`（`"own"`，所以别拿它当值），
-    画的时候用 `Layer::own(参数 id, 宽, 高)` 把那张图铺满框（和 `Layer::piece` 一样照 cover 裁）。
+    画的时候用 `Layer::own(参数 id, 宽, 高)` 把那张图铺满框（和 `Layer::piece` 一样照 cover 裁）。三维里贴到屏幕上（`Texture::UserImage(参数 id)`）要自己算取哪一块，
+    `own_aspect(参数 id)` 读到那张图的宽高比（接口 1.2 起）。
+  - 刚才的值（接口 1.2 起）：只在动的时候才有的样子（折叠屏开合时糊开、动得快时的拖影），在 `Setup` 上写 `.trail(参数 id)`，
+    `compose` 里用 `arg_past(参数 id)` 读那个数字参数刚才的值：最近 0.4 秒里的 24 个，头一个是六十分之一秒以前的，越往后越早；停着的是空的。
+    时间轴上走着的、用户拖着滑条的都有，停手以后宿主接着重画到停稳。别自己记上一帧：导出、拖进度条时帧不是挨着要的。只有 `Number`、`Dial` 有，最多 8 个。
   - 分块（接口 0.22 起）：参数多的，用 `.group(标题)` 把一起调的几个放进一块卡片（比如「设备」「镜头」「背景」），标题照界面语言给。
     连着几个写一样标题的进同一块（中间隔着不显示的参数不算断开），名字和标题一样的参数不再写名字（卡片里只有一个主要的参数时，把它的名字写成标题）；
     没写的照老样子一个个排。卡片里的控件紧凑一点：`Tiles` 排成一排图标、名字写在底下（名字长的放不下时分几行），`Shots` 是图标带名字的按钮，`Toggle` 是一行名字带拨动开关。
@@ -491,6 +498,16 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
       `shape` 4（1 波浪、2 圆点、3 曲线拼块、4 四角、5 涟漪、6 色团、7 球）。
     - `neuro-noise` 神经纹：三个颜色，前景、中间、底色；`brightness` 0.05、`contrast` 0.3。
   - 颜色一律是 `0xRRGGBBAA`。最多 5000 层。
+- 接口 1.2 起的几种参数：
+  - `dial(范围, 一档, 默认值, "{} mm")` 是带单位的滑块，`arg` 读到的还是光一个数；焦距、色温这类小的地方要细的用 `dial_by_ratio`，滑块和机位点之间都照倍数走。
+  - `sun(..)` 是灯从哪个方向照过来：宿主画一个小球，拖着球上的灯改。`arg_pair` 读到两个角度，`toward` 换成方向，正好写进布光里灯的 `toward`。
+  - `ParamKind::Spot` 是点一下对焦在点中的那一点上：转相机、换焦距以后还对在它上面，比 `Focus`（记的是离相机多远）好用。`arg_spot(id, 自己挑的那一点)` 读到要对焦的点，
+    自己算它离相机多远（顺着相机看的方向量）写进 `lens`。
+  - 渐变：`gradient_param(gradient(GradientForm::Linear, 90.0, &[0xFFFFFFFF, 0xD6DAE0FF]), &[])` 让用户自己调一段渐变，宿主画形状（纯色、一头到另一头、圆的、绕一圈、几团混在一起、透明）、
+    色标条、角度和一排现成的。第二个参数给几个从素材里取的颜色，宿主拿它们再配几段。`arg_gradient(id)` 读，`gradient_shader(&渐变, 走到哪)` 换成底纹：
+    放进 `Layer::shader` 当二维画面的底，或者放进三维场景的 `stage.set` 铺在后面。颜色在 OKLab 里混，中间不发灰。`GradientForm::Clear` 是透明，自己不铺底就行。
+  - 电脑上的桌面壁纸：`wallpapers()` 是一种小图格子，排着用户现在的桌面、系统自带的壁纸，最后一格放自己的图。挑了哪张都和放了自己的图一样，画的时候用 `Layer::own(参数 id, 宽, 高)`；
+    没挑过时是现在的桌面。插件拿不到文件名和路径。
 - 三维场景（`Scene::Stage`）：长度的单位自己定，前后一致就行，y 朝上；宿主照 `frame` 的宽高画，比例跟着导出尺寸变，相机要按 `frame` 的宽高比取景。
   - 网格用键（`node.mesh`）交给宿主，宿主没有这个键时调 `studio_mesh` 要；网格的形状跟着参数变的，把参数写进键里。最多 256 个节点，`transform` 是按列存的 4×4 矩阵。
   - 屏幕写在 `surface.screen`：贴图当成发出来的光，上面盖着一层玻璃（粗糙度用 `surface.roughness`，`matte` 是磨砂屏），`rect` 选贴图的哪一块，`glow` 多亮。
@@ -500,8 +517,36 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
   - 背景画面（`stage.scenery`，接口 0.21 起）：三维的东西后面铺一张二维画面（`Canvas`，宿主照 cover 铺满整个画面，不能用交来的素材，可以用 `Layer::own` 放用户自己的图），
     盖在 `backdrop` 上面；`blur` 是把它整个糊开多少（占画面高的比例，0–1），比如照景深把背景糊开。画面的透明处、景深糊开的边在线性光里叠，不发灰。
     三维的部分没变、只有背景画面变（会动的背景）时，宿主只重画背景再叠一次，所以会动的背景放这里比放进三维场景里快得多。
-    环境光是拍产品的摄影棚，`env_yaw` 绕竖轴转它：0 时主光在左前上方，前方偏右、略高的 (0.42, 0.38, 1) 方向有一道斜的长条光，屏幕上反出的就是它。
-  - 景深 `lens`：`focus` 是顺着相机看的方向量的距离，`blur` 是无穷远处糊成的圆的直径占画面高的比例。地面 `floor` 不画地面本身，只画落在上面的软影子。
+    环境光是宿主自带的摄影棚，`env_yaw` 绕竖轴转它：0 时主光在左前上方，正前方左右各 60 度里没有灯，屏幕上反不出灯来，截图里的黑还是黑的。
+  - 自己布光（`stage.rig`，接口 1.2 起，要清单里 `api = "1.2"` 以上）：四周一圈从脚下到头顶渐变的墙，加最多 8 块柔光箱，换掉自带的摄影棚。全是数，每一帧都能不一样，灯跟着参数、时间动也不会慢。
+    `Rig::new([0.1; 3], [0.36; 3], [0.46; 3]).light(Light::new((-1.0, 1.0, 0.3), (0.4, 0.5), [4.0, 3.8, 3.6]).edge(0.5, 0.5).close(0.4))`：
+    颜色是线性的、乘好亮度；`half` 越大影子越软；`edge` 小的灯在光滑的面上反出来的边是软的；`close` 大的灯照平的面有一头亮一头暗的过渡。想要屏幕上有一道反光，照屏幕的镜面方向放一块细长的。
+  - 布景（`stage.set`，接口 1.2 起）：东西站在里面的一处地方，有墙有地，宿主在显卡上现画，相机转它就转，多大的画面都清楚。写它就不用写 `backdrop`、`scenery` 了。
+    写法和底纹一样：`.set(shader("cove-lights").colors(&[0xEEEDEFFF, 0xE0C4B5FF, 0xBCC6DEFF]).param("size", 90.0))`。
+    - 种类：`cove` 圆棚，墙和地一整片连着；`cove-layers` 墙上一层层叠起来的纸；`cove-lights` 墙上一左一右两盏色光；`podium` 棚里一个圆台，东西站在台面上；
+      `desk`、`desk-wood`、`desk-stone`、`desk-concrete` 一张桌子（素面、木头、石面、微水泥），后面是虚掉的墙；`desk-sand` 是流沙，东西站在沙里，`phase` 从 0 走到 1 沙往前淌一圈，首尾接得上。认不得的画成 `cove`。
+    - 颜色：棚是「墙和地、左边的色光、右边的色光」；桌子是「桌面、墙」，再给两个就在墙上打两盏色光。
+    - 东西和布景是一起算的：主光从 `floor.light` 来，地面（台面、桌面）就是 `floor.height`；没写 `floor` 时主光在左前上方，地面多高写参数 `ground`。
+      画面的曝光照样管它。墙和地的颜色、亮度宿主会照到东西身上（`rig` 的 `ground`、`horizon` 不用配，写了也不看），
+      影子照布景里主光、四周的光各有多亮来画（`floor` 的两个影子轻重也不看，只看整体的 `opacity`，写 1 就是真的那么深）。
+      想让东西站得住：地面紧贴着东西的最低点（低 1 毫米左右，边上才有一道缝里的暗），主光放在侧后方，影子往镜头这边落；桌面配一点 `reflection`。
+    - 都认的参数：`size` 场景多大（长度单位，东西有多高写它的一半左右；下面没写单位的长度都是它的几倍；没写时照对焦那里的画面高算，镜头会推拉的一定要写）、
+      `far` 墙离正中多远、`soft` 身后的墙另外多糊多少（东西旁边的地照 `lens.blur` 糊，和东西一样虚实）、`key` 主光多亮、`fill` 四周的光多亮、
+      `pool` 主光只罩着东西旁边一块、到几倍场景那么远就暗下去（0 是整片都照着，暗的画面用它）、`lamp` 照着后墙的那盏灯多亮、`lamp-side` 它往右偏多少、`lamp-wide` 照多宽、`phase` 慢慢动的一圈里走到哪（0–1，首尾接得上：灯左右荡、叠层慢慢变）。
+    - 棚的：`corner` 墙和地之间那段弧多大（0.04 差不多是直角）、`relief` 叠层刻多深（0–2）；圆台的 `podium` 半径、`rise` 多高。
+    - 桌子的：`width` 半宽、`back` 正中到后边、`front` 到前边、`turn` 转了多少（弧度）、`grain` 纹路多重（0–2）、`gloss` 清漆多亮、`unit` 1 毫米是几个长度单位（木纹照真的粗细画）；
+      木头还有 `board` 一条板多宽（毫米）、`rings` 纹路多密（1 是真木头那么密）、`peaks` 几成的板是山纹（0–1）。
+    - 屏幕也照亮布景的地：`rig` 的 `screens` 大于 0 时，屏幕上的图洒在旁边的地上，东西挡着的地方是暗的，图换了、屏幕转了光跟着变。
+      四下很暗、屏幕当主灯的画面，`screens` 写到 10 上下，`lamp` 写 0，墙的颜色写黑。
+    - 这些种类也能当底纹画（`Layer::shader`）：画成一张空的小图，放进 `swatches` 给用户挑。
+    - 只要后面铺一片颜色的，用渐变：`.set(gradient_shader(&渐变, 0.0))`。它没有墙和地，铺满画面、不跟着相机转，`rig` 和影子的轻重照你自己写的，四周的墙里掺一点它的颜色。
+  - 质感（`surface.feel`，接口 1.2 起）：颗粒、釉、绒光，宿主现算，不用贴图。`Feel::grain(大小, 起伏)` 是喷砂的铝、磨砂玻璃这类，大小照网格自己的长度量；
+    `.coat(多实, 粗糙度)` 在上面盖一层透明的（亮面玻璃、釉），`.soft(多少)` 斜着看泛一层柔的亮（硅胶、织物）。颗粒小得看不清时并进粗糙度里，转动、推远都不闪。
+  - 屏幕往一头糊下去、暗下去（`surface.haze`，接口 1.2 起）：`Haze::new(开头, 那一头, 糊多少, 暗多少)`，两头是屏幕上的点（贴图坐标，左上 (0, 0)、右下 (1, 1)），
+    开头那边不变，越往那一头越重（糊匀着加，暗先慢后快）；糊按这一段长的几成写（0.1 就很糊了），暗 1 是全黑。只糊屏幕上的图，玻璃上的反光还是清楚的。折叠屏开合时用，配着「刚才的值」只在动的时候给。
+  - 画面倾斜：`Camera::perspective(..).roll(弧度)`（接口 1.2 起），正的是相机顺时针歪。
+  - 景深 `lens`：`focus` 是顺着相机看的方向量的距离，`blur` 是无穷远处糊成的圆的直径占画面高的比例。地面 `floor` 不画地面本身，只画落在上面的软影子，
+    写了 `reflection`（接口 1.2 起，`Floor::new(..).reflection(多实, 多糊)`）再加上倒影。
   - 在预览上直接调：`Orbit` 拖着转（读到「左右,上下」两个弧度）、`Focus` 点一下对焦（读到点中的地方的距离）、`Zoom` 滚轮推近拉远（读到倍数，1 是你排好的远近）。
     这三个参数照常用 `arg` 读，自己换算成相机：宿主只管写回用户调的值。`Orbit` 的两个角度各给范围：往右拖左右的变小、往下拖上下的变大（东西跟着手转），
     转到范围的头就停，往回拖马上跟着动。范围给你真正用得上的（比如不从背面、不从地面底下看），别靠自己夹住，不然拖过头再往回要先空拖一段。
@@ -516,10 +561,15 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     有它时推近拉远换成两指捏合、按住 Command（Ctrl）两指推和鼠标滚轮。
     照它把相机和看的那一点一起顺着画面平移，离得一样远：看的那一点那么远的地方，没推近时画面的高是 `2 × 距离 × tan(没推近的视角 / 2)`，乘上这两个数就是要挪多少。
     用 `arg_pair` 读；常用镜头里写上 `("pan", "0,0")`，点镜头时挪回正中。
+  - 拖着东西改参数（`stage.handles`，接口 1.2 起，最多 8 个）：浮在东西旁边的一小根白条，指着画面时才出来，拖着它改一个 `number`、`dial` 参数，旁边写着现在的数，双击回到默认。
+    `.handle("lid", 现在的角度, (1.0, 0.0, 0.0), 路)`：`路` 是参数从小到大把手各在哪（参数的数、x、y、z，2–256 处），比如屏幕上沿从合上到打开走过的弧，隔几度算一处；`along` 是白条朝哪边长，写那条边的方向。
+    宿主照这条路在画面上的样子把手的位置换算成参数，东西跟着手走。被东西挡着的地方也画得出来，离东西的边留一点空，别压在屏幕上。只在预览上有，导出没有。
   - 一张图的哪一块（`Area`，接口 0.20 起）：截图放进屏幕时屏幕显示截图的哪一块这类。用 `area(slot, 框的宽高比, (左, 上, 右, 下))` 写，
     四个数按那张图的宽、高算（0 是左边、顶上，1 是右边、底下），可以超出 0–1（超出的那块是空的，比如整张放进比例不一样的屏幕时四周）。
     宿主在右边那一栏画那张图的小图，框里亮着、框外压暗：拖框挪、拉四个角照宽高比缩放，按在框外框挪过去。框最小是图的十分之一，最大到整张图正好放进框里。
     `compose` 里用 `arg_area` 读，再照现在的宽高比收拾一下（换了设备、屏幕比例变了时，宿主交回的可能还是上一个比例的框）。
+    框要随便拉多宽多高（圈出截图上的一块，接口 1.2 起）用 `free_area(slot, (左, 上, 右, 下))`：宽高各拉各的，框不出图的边，点一下截图上的一张卡片、一个按钮就框住它。
+    有机位（`Orbit`）时，和它在同一组里的第一个 `Area` 跟机位排在一行，别的各占一行。
     框的宽高比、默认的框变了（比如换设备时 `refresh` 给了新的），宿主把框换回新的默认值。
   - 常用镜头（`Shots`，接口 0.15 起）：右边那一栏排成一排简笔图标，悬浮提示是名字，点一下宿主把那个镜头写的几个参数一起换过去，之后照样能拖、能推近、能点着对焦。
     用 `shot(名字, 图标, &[(参数 id, 值)])` 写，最多 8 个镜头，每个最多换 8 个参数。`Orbit`、`Zoom` 和参数里没有的数（逗号隔开的几个数，没换过的当成 0）
@@ -541,14 +591,27 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
 - 机位点（接口 0.22 起）：有时间轴时，参数写 `.keyframes()` 的能动起来。用户在进度条上记几个时刻（机位点），每个点记下所有写了 `keyframes` 的参数在那一刻的值
   （常用镜头换过的、参数里没有的 id 也一起记）；播放、导出时宿主照时刻在前后两个点之间插出中间的值（先慢、再快、再慢），`compose` 里 `arg` 读到的就是这一刻的值，
   第一个点之前、最后一个点之后停在那个点上；一个点都没有时照常读用户调的值。所以写一次 `compose` 就好，不用自己算动画。
-  - 能插的是数：`Number`、`Orbit`、`Focus`、`Zoom`、`Pan` 和逗号分开的几个数；`Orbit` 左右的范围是一整圈时绕近的那边。别的种类写了也不插，读到前面那个点记下的值。
+  - 能插的是数：`Number`、`Orbit`、`Focus`、`Zoom`、`Pan` 和逗号分开的几个数；`Orbit` 左右的范围是一整圈时绕近的那边。清单的 `api` 写 `"1.2"` 以上时 `Color` 也插，
+    中间的颜色照人眼看着均匀的走。别的种类写了也不插，读到前面那个点记下的值。
   - 给相机用的参数（`Orbit`、`Zoom`、`Pan`、`Focus`，相机对着哪一点这类不显示的 id）都写上，用户摆一个角度记一个点，镜头就照着走。
   - `studio_setup` 里读到的是用户调的值，不是插出来的。
+  - 整条时间线多长看 `frame.total_ms`（接口 1.2 起）：用户能把它拉长，不一定和 `studio_setup` 里给的一样。从头走到尾的东西（进度条、慢慢亮起来的光）照它算。
   - 现成的运镜：`setup(..).moves(vec![camera_move(名字, 图标, vec![move_key(0.0, &[..]), move_key(1.0, &[..])])])`，宿主在右边那一栏排成一排简笔图标，
     点一下把进度条上的机位点换成它的（用户之后照样能改、能撤销）。最多 8 个，每个 2 到 16 个点，`at` 是占要导出的那一段的几成（0–1，一个比一个大；用户没截过就是整条时间线），
     每个点最多换 8 个参数，写法和常用镜头的 `values` 一样；没写到的写了 `keyframes` 的参数用用户调的值，没写 `keyframes` 的参数不能换（宿主去掉）。
     `.relative()` 的运镜里的数加在用户点下去那一刻调的值上（几个数逐个加），从用户摆好的角度起动，比如「绕半圈」写左右 0 到 π。
+    `.follow()` 的（接口 1.2 起）跟着录屏里的动作走：写两个点，看全的样子和推近的样子，值里的 `{x}` `{y}` 换成动作在素材画面上的位置（0–1），用户点了宿主看一遍录屏自己排。主素材是视频时才显示。
     图标和常用镜头的一样。缓缓推近、绕半圈、慢慢升起、横着摇过这类挑几个差得开的。
+  - 现成的片子（接口 1.2 起）：`setup(..).films(vec![ready_film(名字, vec![scene(毫秒, 机位点).glide(800), scene(..)])])`，几镜接起来的一整段，比如转过来、推近、停在正面。
+    用户点一下整条换成它的，画的还是用户自己的素材：有几张不一样的照先后分给各镜，录屏一镜镜接着往下放；光、背景这些不动。最多 6 段，每段 1 到 12 镜，
+    每镜 300 毫秒到 60 秒。机位点和运镜的一样，只写 1 个点是停着不动，几个点上都一样的值不打关键帧。接下一镜不写是直接切，
+    `.dissolve(毫秒)` 叠化，`.through_black(毫秒)` 从黑里过，`.glide(毫秒)` 镜头连着走过去，最长 3 秒。
+  - 右边那一栏分页（接口 1.2 起）：参数多到一屏放不下时，`setup(..).page(组名, 图标)` 一页一句，写的是参数的 `group`，
+    顶上排成一排小图标，点哪个只看哪一块，不用往下滚。2 到 8 页，图标的写法和常用镜头的一样。没写进哪一页的参数跟在第一页后面。
+  - 小图从哪看（接口 1.2 起）：`styles` 的小图照眼前的机位画，机型、灯这类和机位无关的看不清差别，
+    写 `setup(..).thumbs(参数 id, 一行几张, 宽 / 高, &[(参数 id, 值), ..])`：画小图时先换上这几个值，比如机型从背面看、灯照着正面看。一行 2 到 5 张。
+    值写空的是「选了这一格它会回到默认」，换一套灯、灯的方向跟着换的那种。
+  - 开关的图标（接口 1.2 起）：分了页的，`setup(..).icon(参数 id, 图标)` 在那一行左边画一个简笔图标。
 - `studio_image(key, max_size)`：画面里用到的、插件自己画的图（纸纹、颗粒这类，`Layer::image`、`Fill::Pattern`；现成的底纹宿主画，不走这里），键自己起，宿主按键缓存；预览时要得小、导出时要得大，照 `max_size` 画。
 - `studio_mesh(key)`：三维场景里的网格（`node.mesh`），按键缓存。
 - 从 SOOTY 外面拖进来的文件也是一个 `Piece`：`asset.id` 只在这个窗口里有效，名字是文件名，标签、评分这些是空的，`read_image` 照样能读。
@@ -1421,6 +1484,52 @@ fn draw_diagram(request: DiagramRequest) -> Result<Diagram, String> {
 - SVG 里的字写成 `<text>`，不要用 `<foreignObject>`、`<script>`，不能引用外面的文件，最多 8 MB。比 `request.width` 宽的宿主整个缩小。
 - 源码写错了返回错误，说第几行、哪里不对，宿主显示源码和这句话。每次最多 5 秒。
 
+### 滤镜（接口 1.2）
+
+看图时给照片上的滤镜。一个插件是一包，里面放一套互相搭得上的几种，名字写在清单里，先后就是那一排里的先后，最多 64 种：
+
+```toml
+[[looks]]
+id = "dusk"
+name = "傍晚"
+description = "偏暖，影子发紫"     # 是什么样，一句短的，停在它上面时出来，可省略
+
+[[looks]]
+id = "night"
+name = "夜路"
+
+[i18n.en]
+name = "Evening Looks"
+
+[i18n.en.looks]                # 按滤镜 id：name、description
+dusk = { name = "Dusk", description = "Warm, with violet shadows" }
+night.name = "Night Road"
+```
+
+插件只交配方，画是宿主的事：小图、放大了看、存成新图、拖出去走的是同一步，放大多少颗粒都长在照片上，插件不用管图有多大：
+
+```rust
+fn read_look(look: String) -> Result<LookRecipe, String> {
+    match look.as_str() {
+        "dusk" => Ok(film_look().grain(8.0)),
+        "night" => Ok(film_look().grain(11.0).halation(2.6).bloom(0.3)),
+        _ => Err(format!("没有 {look}")),
+    }
+}
+
+fn look_colors(look: String) -> Result<Vec<u8>, String> {
+    let warm = if look == "night" { 0.86 } else { 1.12 };
+    Ok(color_table(33, |[r, g, b]| [r * warm, g, b / warm]))
+}
+```
+
+- `film_look()` 是胶片：颜色照 `look_colors` 给的表，再加上光晕（灯边那一圈）、柔光、颗粒、暗角，不写的没有。颗粒、光晕多大都照 36 毫米宽的底片算。黑白片写 `.black_white(3.0)`，表里也给灰的。
+- 颜色表是一边 n 格的立方体（2–65，33 就够细），每格红、绿、蓝各一个字节，红的走得最快，和 `.cube` 文件的排法一样，里外都是 sRGB。`color_table(n, 函数)` 照函数算一张；已经有 `.cube` 的，把数乘 255 存成字节、用 `include_bytes!` 带进来。没有表（返回空的）颜色照旧。
+- 几种特别的画法用 `look_like(…)`，不用给颜色表，也没有别的数：`cyanotype` 蓝晒、`wet-plate` 湿版、`halftone` 四色印刷的网点、`riso` 孔版、`copier` 复印、`vhs` 录像带。
+- 用户调的是浓淡、曝光、颗粒、光晕、暗角，都由宿主来做。配方里的数是「浓淡拉满、别的没动过」时的样子。
+- 用户给照片上了一种，配方就跟着照片存进素材库：插件卸了、换了新版，照片还是当时的样子。改了一种的配方只管以后上的。
+- 每个函数最多 5 秒，头一次用到时各问一次。
+
 ## 宿主给的功能
 
 ### 读素材文件和缩略图
@@ -1828,7 +1937,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 | 环境变量、子进程 | 只有 `SOOTY_LOCALE`，没有子进程 |
 | 改素材 | 只能改交给插件的素材 |
 | 内存 | 每个实例 512 MB |
-| 运行时间 | 代码块画成图 5 秒，缩略图、面板、预览、工作台的每次调用 15 秒，导入钩子 30 秒，命令、认网址 60 秒，后台分析、标签建议、认文字每次 2 分钟；联网的插件面板 60 秒，导入钩子 2 分钟，命令、后台分析、标签建议 5 分钟 |
+| 运行时间 | 代码块画成图、滤镜的配方 5 秒，缩略图、面板、预览、工作台的每次调用 15 秒，导入钩子 30 秒，命令、认网址 60 秒，后台分析、标签建议、认文字每次 2 分钟；联网的插件面板 60 秒，导入钩子 2 分钟，命令、后台分析、标签建议 5 分钟 |
 | 崩溃 | 只影响这一次调用。插件按 panic=abort 编译，一处 panic 这次调用就整个失败，读文件的代码不要 panic |
 | 日志 | `info("…")`、`warn("…")`、`log(LogLevel::Debug, "…")` 写到 SOOTY 的日志里 |
 
@@ -1845,14 +1954,14 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@1.1.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@1.2.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
 - JavaScript：`jco componentize`
 - Python：`componentize-py`
 
-组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`estimate-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`render-frame-with`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-picture`、`picture-icc`、`render-text`、`font-file`、`read-text`、`render-segment`、`read-chapter`、`read-book-image`、`resolve`、`glance`、`studio-setup`、`compose`、`studio-mesh`、`studio-image`、`read-document`、`read-page`、`render-page-area`、`read-page-image`、`render-sheet-object`、`read-columns`、`draw-diagram`、`read-mesh-extras`、`read-clip`、`shape-text`、`glyph-outlines`、`list-glyphs` 42 个函数（用不到的返回错误；`analyze` 返回 `skip`，`open-preview`、`resolve` 返回 `pass`，`glance` 返回没有），导入 `host` 接口。
+组件要实现 `world plugin`：导出 `init`、`generate-thumbnail`、`on-import`、`run-command`、`estimate-command`、`analyze`、`render-panel`、`open-preview`、`render-page`、`render-frame`、`render-frame-with`、`suggest-tags`、`read-cells`、`read-meshes`、`read-texture`、`render-image`、`render-picture`、`picture-icc`、`render-text`、`font-file`、`read-text`、`render-segment`、`read-chapter`、`read-book-image`、`resolve`、`glance`、`studio-setup`、`compose`、`studio-mesh`、`studio-image`、`read-document`、`read-page`、`render-page-area`、`read-page-image`、`render-sheet-object`、`read-columns`、`draw-diagram`、`read-mesh-extras`、`read-clip`、`shape-text`、`glyph-outlines`、`list-glyphs`、`read-look`、`look-colors` 44 个函数（用不到的返回错误；`analyze` 返回 `skip`，`open-preview`、`resolve` 返回 `pass`，`glance` 返回没有），导入 `host` 接口。
 
 ### 用 C 写的库
 
@@ -1871,12 +1980,15 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 - **1.0 起只加不改**。照 1.0 编的插件在以后每个支持 1.x 的 SOOTY 里照常能用，不用重新编译。出过的字段、函数不删、不改名、不改类型、不改意思；会多出来的只有新字段、新函数、插件能交回来的新种类。你没写的新字段按零值算（数是 0、开关是关、字和列表是空的、可以没有的就没有），零值和没有这个字段时一个意思。
 - 清单里的 `api` 写你用的那一版 SDK 的版本。比用户的 SOOTY 支持的新，用户那边会提示先更新 SOOTY；用不到新东西就不用追着升。
 - 1.0 和 0.29 的内容一样。0.1 到 0.29 的插件也照常能加载，不用重新编译，只是用不了后来的功能（每个功能要哪一版见上面各节，写着 0.x 的 1.0 都有）。
-- 从 0.x 升到 1.0：清单改成 `api = "1.0"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）。
 - 1.1 比 1.0 多了看图要的：图自己的颜色配置（`picture_icc`）、一个文件里好几张图（`image_pictures`、`render_picture`）、不完整的文件（`truncated()`）、素材在库里转过的方向（`asset_turn`）；看 3D 要的：清漆、绒、玻璃这些材质，第二套贴图坐标，款式（`variant`），原来哪边朝上（`up`），节点、骨架、变形和动画（`read_mesh_extras`、`read_clip`）；字体的字形和轮廓（`shape_text`、`glyph_outlines`、`list_glyphs`）、字体多高、给哪种语言做的（`.metrics(…)`、`.heights(…)`、`.language(…)`）；问视频、音频里有什么（`read_media_info`）。写全了 `ImageInfo`、`Model`、`MeshInfo`、`Instance`、`Material`、`TextureRef`、`FontFace` 的要补上新字段，用 `image_info(…)`、`model(…)`、`mesh_info(…)`、`.instance(…)`、`material(…)`、`texture_ref(…)`、`font_face(…)` 写的不用管。
 - 1.1 还多了读文字文件的 `file.text(…)`（编码不用自己认），和看文档要的：目录和页码（`read_document`）、页上的字和链接（`read_page`）、里面的图（`read_page_image`）、只画一块（`render_page_area`），要密码的文件（`Preview::Password`、`password()`），
   借系统里的字体（`find_system_font`）、画彩色的表情（`draw_emoji`）、解文件里放的照片（`decode_image`），表格的行高、框线、条件格式、图表和图片（`render_sheet_object`）、成列地读（`read_columns`），代码块画成图（`[diagrams]`、`draw_diagram`）。
   写全了 `Sheet`、`Cell`、`CellStyle` 的要补上新字段，用 `sheet(…)`、`Cell::text(…)`、`style()` 写的不用管。
-- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上。
+- 1.2 比 1.1 多了工作台要的：三维场景的布光（`Stage` 的 `rig`）、倒影（`Floor` 的 `reflection`）、画面倾斜（`Camera` 的 `roll`）、质感（`Surface` 的 `feel`）、屏幕往一头糊下去（`haze`），整条时间线多长（`Frame` 的 `total_ms`），颜色在机位点之间渐变，
+  几种参数：带单位的滑块（`Dial`）、灯的方向（`Sun`）、对焦在一点上（`Spot`）、一段渐变（`Gradient`），电脑上的桌面壁纸（`wallpapers`），布景（`Stage` 的 `set`），预览上能拖的把手（`handles`），现成的片子（`Setup` 的 `films`），跟着录屏里的动作走的运镜（`CameraMove` 的 `follow`），右边那一栏分页（`pages`）、小图从哪看（`thumbs`）、开关的图标（`icons`），数字参数刚才的值（`trails`）。
+- 1.2 还多了滤镜（`[[looks]]`、`read_look`、`look_colors`）。
+- 从 0.x 升到 1.x：清单改成 `api = "1.2"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`、`Stage::new(…)`、`Camera::perspective(…)`、`Floor::new(…)`、`Surface::new(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）；`Stage` 的 `rig: None`、`set: None`、`handles: vec![]`、`Floor` 的 `reflection: None`、`Camera` 的 `roll: 0.0`、`Surface` 的 `feel: None`、`haze: None`、`CameraMove` 的 `follow: false`、`Setup` 的 `films`、`pages`、`thumbs`、`icons`、`trails`（都是 `vec![]`，1.2 起）。
+- 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上；`[[looks]]` 要 `api = "1.2"` 以上。
 
 ## 打包发布
 

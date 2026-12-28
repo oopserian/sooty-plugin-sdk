@@ -46,7 +46,7 @@ pub use bindings::sooty::plugin::types::{
     BookSpan, BookStyle, BookTableRow, BookTocEntry, BorderStyle, Cell, CellBar, CellBorder, CellBorders, CellIcon, CellKind, CellRange, CellRun,
     CellStyle, Chart, Clearcoat, ColorSwap, ColumnData, Diagram, DiagramRequest, DiffuseTransmission, Document, Emoji, FontAxis, FontFace,
     FontFeature, FontGlyph, FontGlyphs, FontInstance, FontRequest, FrameOptions, GlyphOutline, HttpRequest, HttpResponse, Image, ImageArea, ImageInfo,
-    Instance, Interpolation, Iridescence, LineRange, LogLevel, Material, MediaAudio, MediaChapter, MediaInfo, MediaSubtitle, MediaVideo, Mesh,
+    Instance, Interpolation, Iridescence, LineRange, LogLevel, LookRecipe, Material, MediaAudio, MediaChapter, MediaInfo, MediaSubtitle, MediaVideo, Mesh,
     MeshExtras, MeshInfo, Model, ModelClip, ModelNode, ModelSkin, ModelTrack, Morph, NewFile, Page, PageArea, PageColor, PageContent, PageFont,
     PageImage, PageLink, PagePlace, PageRun, PageTarget, PageTocEntry, PasswordRequest, Picture, Preview, Region, ReplacedFile, RowHeight, Series,
     ShapedCluster, ShapedGlyph, ShapedText, ShapeRun, Sheen, Sheet, SheetObject, SheetObjectKind, SimilarAsset, SizeEstimate, Specular, SuggestResult,
@@ -218,6 +218,21 @@ pub trait Plugin {
     /// 按界面语言写、说第几行，宿主显示源码和这句话。最多 5 秒
     fn draw_diagram(request: DiagramRequest) -> Result<Diagram, String> {
         Err(tr(format!("画不了 {}", request.language), format!("Can't draw {}", request.language)))
+    }
+
+    /// 能力 `[[looks]]`（接口 1.2 起）：清单里的这一种滤镜（`look` 是它的 id）怎么画，用 [`film_look`]、[`look_like`] 构造。
+    /// 只交配方，画是宿主的事。头一次用到时问一次。最多 5 秒
+    ///
+    /// ```ignore
+    /// Ok(film_look().grain(8.5).halation(0.07))
+    /// ```
+    fn read_look(look: &str) -> Result<LookRecipe, String> {
+        Err(tr(format!("没有「{look}」这种滤镜"), format!("There's no look called {look}")))
+    }
+
+    /// 能力 `[[looks]]`（接口 1.2 起）：这一种滤镜的颜色表，用 [`color_table`] 算。不换颜色的给空的（默认就是）。最多 5 秒
+    fn look_colors(_look: &str) -> Result<Vec<u8>, String> {
+        Ok(vec![])
     }
 
     /// 能力 `[preview]`（接口 0.6 起）：把动画的第 `frame` 帧（从 0 开始）画成一整张图：前面的帧按格式的规则叠好以后，
@@ -638,6 +653,12 @@ macro_rules! register_plugin {
                 }
                 fn draw_diagram(request: $crate::DiagramRequest) -> ::core::result::Result<$crate::Diagram, ::std::string::String> {
                     <$t as $crate::Plugin>::draw_diagram(request)
+                }
+                fn read_look(look: ::std::string::String) -> ::core::result::Result<$crate::LookRecipe, ::std::string::String> {
+                    <$t as $crate::Plugin>::read_look(&look)
+                }
+                fn look_colors(look: ::std::string::String) -> ::core::result::Result<::std::vec::Vec<u8>, ::std::string::String> {
+                    <$t as $crate::Plugin>::look_colors(&look)
                 }
                 fn resolve(page: $crate::WebPage) -> ::core::result::Result<$crate::Resolved, ::std::string::String> {
                     <$t as $crate::Plugin>::resolve(page)
@@ -2492,6 +2513,83 @@ impl TextureRef {
     }
 }
 
+/// 胶片一类的滤镜（[`Plugin::read_look`] 里给，接口 1.2 起）：颜色照 [`Plugin::look_colors`] 给的表，别的几样用链式方法加，不加的没有
+pub fn film_look() -> LookRecipe {
+    look_like("film")
+}
+
+/// 照别的画法的滤镜（接口 1.2 起）：`cyanotype` 蓝晒、`wet-plate` 湿版、`halftone` 四色印刷的网点、`riso` 孔版、`copier` 复印、`vhs` 录像带。
+/// 它们自己带着颜色，不用给颜色表，也没有别的数
+pub fn look_like(kind: impl Into<String>) -> LookRecipe {
+    LookRecipe { kind: kind.into(), params: vec![] }
+}
+
+impl LookRecipe {
+    /// 颗粒多重：彩色负片 4–12，推冲的黑白片 20
+    pub fn grain(self, much: f32) -> LookRecipe {
+        self.param("grain", much)
+    }
+
+    /// 一团颗粒多大，微米，照 36 毫米宽的底片算。不写是 7
+    pub fn clump(self, um: f32) -> LookRecipe {
+        self.param("clump", um)
+    }
+
+    /// 黑白片：颗粒不分颜色，跟着反差放大 `gamma` 倍（2.8–3.1）。颜色还是照颜色表，表里也要是灰的
+    pub fn black_white(self, gamma: f32) -> LookRecipe {
+        self.param("mono", 1.0).param("gamma", gamma)
+    }
+
+    /// 灯边那圈光晕多重：一点点是 0.07，夜里的灯 2.6
+    pub fn halation(self, much: f32) -> LookRecipe {
+        self.param("halation", much)
+    }
+
+    /// 光晕的颜色：贴着灯的一圈、散开的一圈（红、绿、蓝，1 是满的）。不写是红的
+    pub fn halation_color(self, near: [f32; 3], far: [f32; 3]) -> LookRecipe {
+        let ch = ["r", "g", "b"];
+        let near = ch.iter().zip(near).map(|(c, v)| (format!("near.{c}"), v));
+        let far = ch.iter().zip(far).map(|(c, v)| (format!("far.{c}"), v));
+        near.chain(far).fold(self, |l, (name, v)| l.param(name, v))
+    }
+
+    /// 亮处的柔光，0–1
+    pub fn bloom(self, much: f32) -> LookRecipe {
+        self.param("bloom", much)
+    }
+
+    /// 四角多暗，0–0.9
+    pub fn vignette(self, much: f32) -> LookRecipe {
+        self.param("vignette", much)
+    }
+
+    /// 直接写一个数，名字见 `sooty-plugin.wit` 的 `look-recipe`
+    pub fn param(mut self, name: impl Into<String>, value: f32) -> LookRecipe {
+        self.params.push((name.into(), value));
+        self
+    }
+}
+
+/// 算一张颜色表（[`Plugin::look_colors`] 里给，接口 1.2 起）：一边 `n` 格（2–65，33 就够细），`f` 把一种颜色变成另一种，
+/// 里外都是 sRGB，0–1
+///
+/// ```ignore
+/// color_table(33, |[r, g, b]| [r * 1.05, g, b * 0.92])
+/// ```
+pub fn color_table(n: u32, f: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<u8> {
+    let n = n.clamp(2, 65);
+    let at = |i: u32| i as f32 / (n - 1) as f32;
+    let mut out = Vec::with_capacity((n * n * n * 3) as usize);
+    for b in 0..n {
+        for g in 0..n {
+            for r in 0..n {
+                out.extend(f([at(r), at(g), at(b)]).map(|v| (v * 255.0 + 0.5) as u8));
+            }
+        }
+    }
+    out
+}
+
 /// 一个网格的数据（[`Plugin::read_meshes`] 里给）：顶点位置，每个顶点 x、y、z。别的数据用链式方法加，不加的宿主自己处理
 /// （没有法线按三角形的朝向算，没有颜色是白色，没有切线画的时候算）
 pub fn mesh(positions: Vec<f32>) -> Mesh {
@@ -2565,6 +2663,18 @@ pub mod studio {
     /// 滑块参数现在的值
     pub fn arg_f32(id: &str) -> Option<f32> {
         super::arg(id)?.trim().parse().ok()
+    }
+
+    /// 小图格子 `id` 里用户自己放的那张图的宽高比（宽 / 高，接口 1.2 起）：贴到屏幕上时照它算取哪一块。没放、旧版宿主是 None
+    pub fn own_aspect(id: &str) -> Option<f32> {
+        arg_f32(&format!("{id}.aspect")).filter(|a| a.is_finite() && *a > 0.0)
+    }
+
+    /// 数字参数刚才的值（接口 1.2 起，先在 [`Setup::trail`] 里写上它）：最近 0.4 秒里的 24 个，头一个是六十分之一秒以前的，越往后越早。
+    /// 停着、旧版宿主是空的
+    pub fn arg_past(id: &str) -> Vec<f32> {
+        let v = super::arg(&format!("{id}.past")).unwrap_or_default();
+        v.split(',').map_while(|x| x.trim().parse::<f32>().ok().filter(|x| x.is_finite())).collect()
     }
 
     /// 开关参数现在的值
@@ -2777,6 +2887,253 @@ pub mod studio {
         }
     }
 
+    /// 三维场景（`Scene::Stage`）：`Stage::new(Camera::perspective((0.0, 80.0, 600.0), (0.0, 0.0, 0.0), 0.5), nodes).exposure(0.2)`。
+    /// 没有景深、地面和背景（透明底），光用宿主自带的摄影棚，其余用下面的方法加。以后接口再加字段，这样写的不用改
+    impl Stage {
+        pub fn new(camera: Camera, nodes: Vec<Node>) -> Stage {
+            Stage { camera, lens: None, floor: None, backdrop: Fill::None, scenery: None, env_yaw: 0.0, exposure: 0.0, nodes, rig: None, set: None, handles: vec![] }
+        }
+
+        /// 景深：对焦在多远（顺着相机看的方向量）、无穷远处糊成的圆的直径占画面高的比例
+        pub fn lens(mut self, focus: f32, blur: f32) -> Self {
+            self.lens = Some(Lens { focus, blur });
+            self
+        }
+
+        pub fn floor(mut self, floor: Floor) -> Self {
+            self.floor = Some(floor);
+            self
+        }
+
+        pub fn backdrop(mut self, fill: Fill) -> Self {
+            self.backdrop = fill;
+            self
+        }
+
+        /// 三维的东西后面铺一张二维画面，`blur` 是糊开多少（占画面高的比例，0–1）
+        pub fn scenery(mut self, picture: Canvas, blur: f32) -> Self {
+            self.scenery = Some(Scenery { picture, blur });
+            self
+        }
+
+        /// 灯绕竖轴转多少（弧度，从上往下看逆时针）
+        pub fn env_yaw(mut self, yaw: f32) -> Self {
+            self.env_yaw = yaw;
+            self
+        }
+
+        /// 每加 1 亮一倍
+        pub fn exposure(mut self, stops: f32) -> Self {
+            self.exposure = stops;
+            self
+        }
+
+        /// 自己布光（接口 1.2 起），换掉宿主自带的摄影棚
+        pub fn rig(mut self, rig: Rig) -> Self {
+            self.rig = Some(rig);
+            self
+        }
+
+        /// 站在一处布景里（接口 1.2 起），代替 `backdrop`、`scenery`：
+        /// `.set(shader("podium").colors(&[0xD9C7BAFF]).param("size", 90.0))`，种类、参数见 PLUGINS.md 的「布景」
+        pub fn set(mut self, set: Shader) -> Self {
+            self.set = Some(set);
+            self
+        }
+
+        /// 预览上多一个能拖的把手（接口 1.2 起），改 `param` 这个参数：
+        /// `path` 是参数从小到大把手各在哪（参数的数、x、y、z），`along` 是白条朝哪边长，`value` 是这一帧参数的数
+        pub fn handle(mut self, param: impl Into<String>, value: f32, along: (f32, f32, f32), path: Vec<(f32, f32, f32, f32)>) -> Self {
+            self.handles.push(Handle { param: param.into(), value, along, path });
+            self
+        }
+    }
+
+    impl Camera {
+        /// 站在 `eye` 看着 `target`，竖直方向的视角 `fov_y`（弧度）
+        pub fn perspective(eye: (f32, f32, f32), target: (f32, f32, f32), fov_y: f32) -> Camera {
+            Camera { eye, target, fov_y, ortho_height: 0.0, roll: 0.0 }
+        }
+
+        /// 正交相机（没有近大远小），画面高 `height`
+        pub fn ortho(eye: (f32, f32, f32), target: (f32, f32, f32), height: f32) -> Camera {
+            Camera { eye, target, fov_y: 0.0, ortho_height: height, roll: 0.0 }
+        }
+
+        /// 绕着看的方向转多少（弧度，接口 1.2 起），正的是相机顺时针歪
+        pub fn roll(mut self, roll: f32) -> Self {
+            self.roll = roll;
+            self
+        }
+    }
+
+    impl Floor {
+        /// 在 `height` 高的地面，灯在 `light` 那个方向：主光的影子 0.3、四周的影子 0.4 重，边不软不硬，没有倒影
+        pub fn new(height: f32, light: (f32, f32, f32)) -> Floor {
+            Floor { height, opacity: 1.0, light, light_size: 0.3, key: 0.3, ambient: 0.4, ambient_size: 0.8, reflection: None }
+        }
+
+        /// 影子整个淡掉多少（1 是不淡）
+        pub fn opacity(mut self, opacity: f32) -> Self {
+            self.opacity = opacity;
+            self
+        }
+
+        /// 主光的影子：多重（0–1）、灯多大（张角一半的正切，越大边越虚）
+        pub fn key(mut self, strength: f32, size: f32) -> Self {
+            (self.key, self.light_size) = (strength, size);
+            self
+        }
+
+        /// 四周环境光的影子：多重（0–1）、散多开
+        pub fn ambient(mut self, strength: f32, size: f32) -> Self {
+            (self.ambient, self.ambient_size) = (strength, size);
+            self
+        }
+
+        /// 地面上的倒影（接口 1.2 起）：多实（0–1）、多糊（0 像镜子，1 像磨砂的）
+        pub fn reflection(mut self, strength: f32, blur: f32) -> Self {
+            self.reflection = Some(Reflection { strength, blur });
+            self
+        }
+    }
+
+    impl Node {
+        /// 一个网格（[`Plugin::studio_mesh`](super::Plugin::studio_mesh) 照 `mesh` 给），在地面上投影子
+        pub fn new(mesh: impl Into<String>, transform: [f32; 16], surface: Surface) -> Node {
+            Node { mesh: mesh.into(), transform: transform.to_vec(), surface, slot: None, casts_shadow: true }
+        }
+
+        /// 画的是第几张素材：用户在预览上点中它、换它
+        pub fn slot(mut self, slot: u32) -> Self {
+            self.slot = Some(slot);
+            self
+        }
+
+        pub fn casts_shadow(mut self, on: bool) -> Self {
+            self.casts_shadow = on;
+            self
+        }
+    }
+
+    impl Surface {
+        /// 一个颜色（0xRRGGBBAA），不是金属，粗糙度 0.5
+        pub fn new(color: u32) -> Surface {
+            Surface { color, metallic: 0.0, roughness: 0.5, texture: None, screen: None, blend: false, feel: None, haze: None }
+        }
+
+        pub fn metallic_roughness(mut self, metallic: f32, roughness: f32) -> Self {
+            (self.metallic, self.roughness) = (metallic, roughness);
+            self
+        }
+
+        pub fn texture(mut self, texture: Texture) -> Self {
+            self.texture = Some(texture);
+            self
+        }
+
+        /// 自己发光的屏幕
+        pub fn screen(mut self, screen: Screen) -> Self {
+            self.screen = Some(screen);
+            self
+        }
+
+        /// 透明（玻璃这类），透明度照颜色的
+        pub fn blend(mut self) -> Self {
+            self.blend = true;
+            self
+        }
+
+        /// 颗粒、釉、绒光（接口 1.2 起）
+        pub fn feel(mut self, feel: Feel) -> Self {
+            self.feel = Some(feel);
+            self
+        }
+
+        /// 屏幕上的图往一头糊下去、暗下去（接口 1.2 起）
+        pub fn haze(mut self, haze: Haze) -> Self {
+            self.haze = Some(haze);
+            self
+        }
+    }
+
+    impl Haze {
+        /// 从屏幕上的 `start` 到 `end`（贴图坐标，左上 (0, 0)、右下 (1, 1)）越来越糊、越来越暗（接口 1.2 起）：
+        /// `blur` 是 end 那头糊多少（占这一段长的几成，0–0.5），`dim` 是暗多少（0–1，1 是全黑）
+        pub fn new(start: (f32, f32), end: (f32, f32), blur: f32, dim: f32) -> Haze {
+            Haze { start, end, blur, dim }
+        }
+    }
+
+    impl Feel {
+        /// 颗粒（接口 1.2 起）：多大（照网格自己的长度量）、起伏多陡（0–1）。喷砂的铝、磨砂玻璃这类
+        pub fn grain(size: f32, relief: f32) -> Feel {
+            Feel { grain: size, relief, coat: 0.0, coat_roughness: 0.0, soft: 0.0 }
+        }
+
+        /// 没有颗粒，只在上面盖一层釉、泛一层绒光时从这里写起
+        pub fn smooth() -> Feel {
+            Feel::grain(0.0, 0.0)
+        }
+
+        /// 上面再盖一层透明的：多实（0–1）、那层的粗糙度（0 是和底下的一样）
+        pub fn coat(mut self, strength: f32, roughness: f32) -> Self {
+            (self.coat, self.coat_roughness) = (strength, roughness);
+            self
+        }
+
+        /// 绒光（0–1）：斜着看泛一层柔的亮
+        pub fn soft(mut self, soft: f32) -> Self {
+            self.soft = soft;
+            self
+        }
+    }
+
+    impl Rig {
+        /// 布光（接口 1.2 起）：脚下、平视、头顶三处墙的颜色（线性的），先没有灯，屏幕照平常的亮度照亮四周：
+        /// `Rig::new([0.1; 3], [0.36; 3], [0.46; 3]).light(Light::new((-1.0, 1.0, 0.3), (0.4, 0.5), [4.0, 3.8, 3.6]).edge(0.5, 0.5))`
+        pub fn new(ground: [f32; 3], horizon: [f32; 3], zenith: [f32; 3]) -> Rig {
+            Rig { ground: ground.into(), horizon: horizon.into(), zenith: zenith.into(), screens: 1.0, lights: vec![] }
+        }
+
+        /// 屏幕照亮四周多少：1 是照屏幕真的亮度算，0 不照
+        pub fn screens(mut self, strength: f32) -> Self {
+            self.screens = strength;
+            self
+        }
+
+        /// 加一块灯，最多 8 块
+        pub fn light(mut self, light: Light) -> Self {
+            self.lights.push(light);
+            self
+        }
+    }
+
+    impl Light {
+        /// 一块柔光箱（接口 1.2 起）：在 `toward` 那个方向、半宽半高 `half`（张角一半的正切）、颜色乘好亮度（线性的），硬边、放得很远
+        pub fn new(toward: (f32, f32, f32), half: (f32, f32), color: [f32; 3]) -> Light {
+            Light { toward, half, tilt: 0.0, edge: (1.0, 1.0), color: color.into(), close: 0.0 }
+        }
+
+        /// 绕着朝向转多少（弧度）
+        pub fn tilt(mut self, tilt: f32) -> Self {
+            self.tilt = tilt;
+            self
+        }
+
+        /// 横、竖两个方向从多大的比例开始往边上暗下去（0–1，1 是硬边）
+        pub fn edge(mut self, across: f32, up: f32) -> Self {
+            self.edge = (across, up);
+            self
+        }
+
+        /// 离得多近（0 是很远，最多 0.6）：近的灯照平的面，一头亮一头暗
+        pub fn close(mut self, close: f32) -> Self {
+            self.close = close;
+            self
+        }
+    }
+
     /// 左上角在 (0, 0) 的矩形
     pub fn rect(width: f32, height: f32, radius: f32) -> Geometry {
         Geometry::Rect(RectGeometry { width, height, radius })
@@ -2922,6 +3279,42 @@ pub mod studio {
         ParamKind::Area(AreaRange { slot, aspect, value })
     }
 
+    /// 图上随便圈一块（接口 1.2 起）：和 [`area`] 一样，宽高各拉各的，框不出图的边：
+    /// `param("part", "圈一块", free_area(piece.slot, (0.1, 0.3, 0.9, 0.5)))`
+    pub fn free_area(slot: u32, value: (f32, f32, f32, f32)) -> ParamKind {
+        ParamKind::Area(AreaRange { slot, aspect: 0.0, value })
+    }
+
+    /// 带单位的滑块（接口 1.2 起）：范围、一档多少、默认值，`unit` 里的「{}」换成数，空的只写数：`param("tilt", "倾斜", dial(-45.0, 45.0, 1.0, 0.0, "{}°"))`
+    pub fn dial(min: f32, max: f32, step: f32, value: f32, unit: impl Into<String>) -> ParamKind {
+        ParamKind::Dial(Dial { range: NumberRange { min, max, step, value }, unit: unit.into(), by_ratio: false })
+    }
+
+    /// 照倍数走的滑块（接口 1.2 起），小的地方细、大的地方粗，`min` 要大于 0：`param("focal", "焦距", dial_by_ratio(24.0, 200.0, 1.0, 50.0, "{} mm"))`
+    pub fn dial_by_ratio(min: f32, max: f32, step: f32, value: f32, unit: impl Into<String>) -> ParamKind {
+        ParamKind::Dial(Dial { range: NumberRange { min, max, step, value }, unit: unit.into(), by_ratio: true })
+    }
+
+    /// 灯从哪个方向照过来（接口 1.2 起）：左右、上下两个角度（弧度）的范围和默认值，`compose` 里用 [`arg_pair`] 读，[`toward`] 换成方向
+    pub fn sun(yaw: (f32, f32), pitch: (f32, f32), value: (f32, f32)) -> ParamKind {
+        let range = |(min, max): (f32, f32), value| NumberRange { min, max, step: 0.0, value };
+        ParamKind::Sun((range(yaw, value.0), range(pitch, value.1)))
+    }
+
+    /// 左右、上下两个角度（弧度，[`sun`] 和拖着转的一样算）换成方向：(0, 0) 是朝着 +z
+    pub fn toward((yaw, pitch): (f32, f32)) -> (f32, f32, f32) {
+        (yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos())
+    }
+
+    /// 对焦在哪一点（`ParamKind::Spot`，接口 1.2 起）：`auto` 是插件自己挑的那一点，用户点过的换成他点的，
+    /// 正从一点换到另一点时在中间
+    pub fn arg_spot(id: &str, auto: (f32, f32, f32)) -> (f32, f32, f32) {
+        let v: Vec<f32> = super::arg(id).unwrap_or_default().split(',').filter_map(|x| x.trim().parse::<f32>().ok().filter(|x| x.is_finite())).collect();
+        let [x, y, z, k] = v[..] else { return auto };
+        let far = 1.0 - k.clamp(0.0, 1.0);
+        (auto.0 * far + x, auto.1 * far + y, auto.2 * far + z)
+    }
+
     /// 宿主现画的底纹（接口 0.21 起，画的时候用 [`Layer::shader`]）：种类见 PLUGINS.md 的「现成的底纹」，
     /// 颜色、参数链着加，没给的参数用默认值：
     /// `shader("mesh-gradient").colors(&[0x5100FFFF, 0x00FF80FF]).param("distortion", 0.8).time(t)`
@@ -2962,19 +3355,85 @@ pub mod studio {
     /// `user_image` 时最后补一格放用户自己的图，选了它 `arg` 读到 [`OWN`]，画的时候用 [`Layer::own`]：
     /// `param("bg", "背景", swatches(vec![swatch("dusk", "黄昏", dusk(64.0))], "dusk", true))`
     pub fn swatches(items: Vec<Swatch>, value: impl Into<String>, user_image: bool) -> ParamKind {
-        ParamKind::Swatches(SwatchSet { items, value: value.into(), user_image })
+        ParamKind::Swatches(SwatchSet { items, value: value.into(), user_image, wallpapers: false })
+    }
+
+    /// 用户电脑上的桌面壁纸挑一张（接口 1.2 起）：现在用着的桌面、系统自带的几张，最后一格放自己的图。没挑过时是现在的桌面。
+    /// `arg` 总是读到 [`OWN`]，画的时候用 [`Layer::own`]：`param("desk", "壁纸", wallpapers())`
+    pub fn wallpapers() -> ParamKind {
+        ParamKind::Swatches(SwatchSet { items: vec![], value: OWN.into(), user_image: true, wallpapers: true })
+    }
+
+    /// 一段渐变的参数（接口 1.2 起）：`value` 是默认的，`from` 是从素材里取的颜色（没有写空的）。
+    /// `compose` 里用 [`arg_gradient`] 读，[`gradient_shader`] 换成底纹：
+    /// `param("fill", "渐变", gradient_param(gradient(GradientForm::Linear, 90.0, &[0xFFFFFFFF, 0xD6DAE0FF]), &[]))`
+    pub fn gradient_param(value: Gradient, from: &[u32]) -> ParamKind {
+        ParamKind::Gradient(GradientSet { value, from: from.to_vec() })
+    }
+
+    /// 几个颜色隔得一样远的渐变（接口 1.2 起）：`angle` 是度，0 往右、90 往下
+    pub fn gradient(form: GradientForm, angle: f32, colors: &[u32]) -> Gradient {
+        let last = colors.len().max(2) as f32 - 1.0;
+        Gradient { form, angle, stops: colors.iter().enumerate().map(|(i, c)| GradientStop { offset: i as f32 / last, color: *c }).collect() }
+    }
+
+    /// 渐变的几种形状在 `arg` 里的名字，次序和底纹参数 `form` 的数一样
+    const FORMS: [(&str, GradientForm); 6] = [
+        ("solid", GradientForm::Solid),
+        ("linear", GradientForm::Linear),
+        ("radial", GradientForm::Radial),
+        ("conic", GradientForm::Conic),
+        ("soft", GradientForm::Soft),
+        ("clear", GradientForm::Clear),
+    ];
+
+    /// 渐变参数现在的值（接口 1.2 起）
+    pub fn arg_gradient(id: &str) -> Option<Gradient> {
+        parse_gradient(&super::arg(id)?)
+    }
+
+    /// 「linear,90,1F8A4C@0,FFFFFF@1」换成渐变
+    pub fn parse_gradient(s: &str) -> Option<Gradient> {
+        let mut parts = s.split(',').map(str::trim);
+        let name = parts.next()?;
+        let form = FORMS.iter().find(|(n, _)| *n == name)?.1;
+        let angle = parts.next()?.parse::<f32>().ok().filter(|a| a.is_finite())?;
+        let stops: Vec<GradientStop> = parts
+            .map(|p| {
+                let (color, at) = p.split_once('@')?;
+                Some(GradientStop { offset: at.parse::<f32>().ok().filter(|x| (0.0..=1.0).contains(x))?, color: parse_color(color)? })
+            })
+            .collect::<Option<_>>()?;
+        (!stops.is_empty()).then_some(Gradient { form, angle, stops })
+    }
+
+    /// 渐变写成底纹（接口 1.2 起）：放进 [`Stage::set`] 铺在三维场景后面，或者放进 [`Layer::shader`]。
+    /// `phase` 是慢慢动的一圈里走到哪（0–1），首尾接得上
+    pub fn gradient_shader(g: &Gradient, phase: f32) -> Shader {
+        let form = FORMS.iter().position(|(_, f)| *f == g.form).unwrap_or(1) as f32;
+        let colors: Vec<u32> = g.stops.iter().map(|s| s.color).collect();
+        let s = shader("gradient").colors(&colors).param("form", form).param("angle", g.angle).param("phase", phase);
+        g.stops.iter().enumerate().fold(s, |s, (i, stop)| s.param(format!("at-{i}"), stop.offset))
     }
 
     /// 一种现成的运镜（接口 0.22 起，放进 [`Setup::moves`]）：`icon` 和 [`shot`] 的一样，`keys` 是 2 到 16 个机位点（[`move_key`]），
     /// 按时刻从小到大：`camera_move("缓缓推近", "M4 12h12M12 8l4 4-4 4", vec![move_key(0.0, &[("zoom", "1")]), move_key(1.0, &[("zoom", "1.6")])])`
     pub fn camera_move(name: impl Into<String>, icon: impl Into<String>, keys: Vec<MoveKey>) -> CameraMove {
-        CameraMove { name: name.into(), icon: icon.into(), keys, relative: false }
+        CameraMove { name: name.into(), icon: icon.into(), keys, relative: false, follow: false }
     }
 
     impl CameraMove {
         /// 机位点里的数加在用户点下去那一刻调的值上（几个数逐个加），从用户摆好的角度起动
         pub fn relative(mut self) -> Self {
             self.relative = true;
+            self
+        }
+
+        /// 跟着录屏里的动作推近、拉远（接口 1.2 起）：`keys` 写两个点，看全的样子和推近的样子，值里的 `{x}` `{y}`
+        /// 宿主换成动作在素材画面上的位置（0–1）。主素材是视频时才显示：
+        /// `camera_move("跟着操作", "M4 12h12", vec![move_key(0.0, &[("zoom", "1"), ("at", "{x},{y},0")]), move_key(1.0, &[("zoom", "2"), ("at", "{x},{y},1")])]).follow()`
+        pub fn follow(mut self) -> Self {
+            self.follow = true;
             self
         }
     }
@@ -2984,9 +3443,38 @@ pub mod studio {
         MoveKey { at, values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
     }
 
+    /// 一段现成的片子（接口 1.2 起，放进 [`Setup::films`]）：几镜照先后接起来，用户点一下整条换成它的，画的还是用户自己的素材：
+    /// `ready_film("亮相", vec![scene(3400, vec![move_key(0.0, &[("view", "-1.2,0.2")]), move_key(1.0, &[("view", "-0.3,0.1")])]).glide(800), scene(2400, vec![move_key(0.0, &[("view", "0,0")])])])`
+    pub fn ready_film(name: impl Into<String>, scenes: Vec<FilmScene>) -> ReadyFilm {
+        ReadyFilm { name: name.into(), scenes }
+    }
+
+    /// 现成的片子里的一镜（接口 1.2 起）：多长（毫秒）、机位点（1 个是停着不动，2 到 16 个照着走），和下一镜直接切
+    pub fn scene(duration_ms: u32, keys: Vec<MoveKey>) -> FilmScene {
+        FilmScene { duration_ms, keys, join: SceneJoin::Cut }
+    }
+
+    impl FilmScene {
+        /// 下一镜渐渐盖上来
+        pub fn dissolve(mut self, ms: u32) -> Self {
+            self.join = SceneJoin::Dissolve(ms);
+            self
+        }
+        /// 暗下去，下一镜从黑里出来
+        pub fn through_black(mut self, ms: u32) -> Self {
+            self.join = SceneJoin::ThroughBlack(ms);
+            self
+        }
+        /// 镜头连着走到下一镜
+        pub fn glide(mut self, ms: u32) -> Self {
+            self.join = SceneJoin::Glide(ms);
+            self
+        }
+    }
+
     /// 只有参数、没有时间轴、导出尺寸用宿主默认的
     pub fn setup(params: Vec<Param>) -> Setup {
-        Setup { params, timeline: None, presets: vec![], moves: vec![] }
+        Setup { params, timeline: None, presets: vec![], moves: vec![], films: vec![], pages: vec![], thumbs: vec![], icons: vec![], trails: vec![] }
     }
 
     impl Setup {
@@ -3006,6 +3494,33 @@ pub mod studio {
         /// 加一种现成的运镜（接口 0.22 起），最多 8 个
         pub fn moves(mut self, moves: Vec<CameraMove>) -> Self {
             self.moves.extend(moves);
+            self
+        }
+        /// 加几段现成的片子（接口 1.2 起），最多 6 段
+        pub fn films(mut self, films: Vec<ReadyFilm>) -> Self {
+            self.films.extend(films);
+            self
+        }
+        /// 右边那一栏多一页（接口 1.2 起）：`group` 是哪块卡片（参数的 `.group(..)`，也是这一页的名字），`icon` 是简笔图标的 SVG 路径，
+        /// 和 [`shot`] 的一样。至少两页才翻着看，最多 8 页
+        pub fn page(mut self, group: impl Into<String>, icon: impl Into<String>) -> Self {
+            self.pages.push(PanelPage { group: group.into(), icon: icon.into() });
+            self
+        }
+        /// `styles` 参数 `param` 的小图怎么画（接口 1.2 起）：一行几张、宽 / 高、画的时候换掉哪些参数：
+        /// `.thumbs("model", 3, 0.7, &[("view", "2.7,0.1")])` 是机型从背面看，竖的，一行三张
+        pub fn thumbs(mut self, param: impl Into<String>, columns: u32, aspect: f32, values: &[(&str, &str)]) -> Self {
+            self.thumbs.push(Thumbs { param: param.into(), columns, aspect, values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() });
+            self
+        }
+        /// 开关 `param` 那一行左边的简笔图标（接口 1.2 起），SVG 路径和 [`shot`] 的一样。分了页的才画
+        pub fn icon(mut self, param: impl Into<String>, icon: impl Into<String>) -> Self {
+            self.icons.push((param.into(), icon.into()));
+            self
+        }
+        /// 数字参数 `param` 正动着时要知道它刚才的值（接口 1.2 起），用 [`arg_past`] 读：只在动的时候才有的样子（折叠屏开合时糊开）照它算
+        pub fn trail(mut self, param: impl Into<String>) -> Self {
+            self.trails.push(param.into());
             self
         }
         /// 加一种导出尺寸，先加的是默认的
