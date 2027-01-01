@@ -2772,12 +2772,24 @@ pub mod studio {
     impl Canvas {
         /// 一张 width × height 的画面，素材排成格子（拖只能换位置）
         pub fn new(width: f32, height: f32, background: Fill) -> Canvas {
-            Canvas { width, height, background, layers: vec![], free: false }
+            Canvas { width, height, background, layers: vec![], free: false, seams: vec![], slices: 0 }
         }
 
-        /// 散着摆：用户能把素材拖到空处放下、拖角缩放，排的时候加上 [`Piece`] 的 `offset_x`、`offset_y`、`scale`
+        /// 散着摆：用户能把素材拖到空处放下、拖角缩放、转，排的时候加上 [`Piece`] 的 `offset_x`、`offset_y`、`scale`、`turn`
         pub fn free(mut self, free: bool) -> Self {
             self.free = free;
+            self
+        }
+
+        /// 加一条能拖着改大小的缝（接口 1.3 起），见 [`seam`]
+        pub fn seam(mut self, seam: Seam) -> Self {
+            self.seams.push(seam);
+            self
+        }
+
+        /// 导出时从左到右切成一样宽的 `pages` 张（接口 1.3 起），预览上画出切在哪
+        pub fn slices(mut self, pages: u32) -> Self {
+            self.slices = pages;
             self
         }
 
@@ -2791,7 +2803,7 @@ pub mod studio {
     impl Layer {
         /// 一层，不变换、不透明、正常混合
         pub fn new(kind: LayerKind) -> Layer {
-            Layer { parent: None, kind, transform: vec![], opacity: 1.0, blend: BlendMode::Normal, mask: None, shadows: vec![], slot: None, blur: 0.0 }
+            Layer { parent: None, kind, transform: vec![], opacity: 1.0, blend: BlendMode::Normal, mask: None, shadows: vec![], slot: None, blur: 0.0, loose: false }
         }
 
         /// 一张素材铺满 width × height 的框（fit 是 cover，用户调过的裁切宿主照着取），这一层记着是哪张素材
@@ -2872,6 +2884,12 @@ pub mod studio {
             self
         }
 
+        /// 不算进它所在那组的大小（接口 1.3 起）：影子、伸到外面的小装饰。选中的框、把手照别的层算
+        pub fn loose(mut self) -> Self {
+            self.loose = true;
+            self
+        }
+
         /// 这一层画的是哪张素材
         pub fn slot(mut self, slot: u32) -> Self {
             self.slot = Some(slot);
@@ -2891,7 +2909,7 @@ pub mod studio {
     /// 没有景深、地面和背景（透明底），光用宿主自带的摄影棚，其余用下面的方法加。以后接口再加字段，这样写的不用改
     impl Stage {
         pub fn new(camera: Camera, nodes: Vec<Node>) -> Stage {
-            Stage { camera, lens: None, floor: None, backdrop: Fill::None, scenery: None, env_yaw: 0.0, exposure: 0.0, nodes, rig: None, set: None, handles: vec![] }
+            Stage { camera, lens: None, floor: None, backdrop: Fill::None, scenery: None, env_yaw: 0.0, exposure: 0.0, nodes, rig: None, set: None, handles: vec![], sheets: vec![] }
         }
 
         /// 景深：对焦在多远（顺着相机看的方向量）、无穷远处糊成的圆的直径占画面高的比例
@@ -2945,6 +2963,12 @@ pub mod studio {
         /// `path` 是参数从小到大把手各在哪（参数的数、x、y、z），`along` 是白条朝哪边长，`value` 是这一帧参数的数
         pub fn handle(mut self, param: impl Into<String>, value: f32, along: (f32, f32, f32), path: Vec<(f32, f32, f32, f32)>) -> Self {
             self.handles.push(Handle { param: param.into(), value, along, path });
+            self
+        }
+
+        /// 把一张二维画面带进场景里（接口 1.3 起），贴在屏幕上：第一张是 `Texture::Sheet(0)`，第二张是 `Texture::Sheet(1)`……
+        pub fn sheet(mut self, canvas: Canvas) -> Self {
+            self.sheets.push(canvas);
             self
         }
     }
@@ -3481,9 +3505,30 @@ pub mod studio {
         }
     }
 
+    /// 两块之间能拖的一条缝（接口 1.3 起）：`from`、`to` 是两头，`value` 是现在的数，往右（往下）拖一个画布的单位变大 `rate`，
+    /// 在 `range` 里。拖过以后 [`arg_f32`]`(param)` 读到新的数，照它排：
+    /// `seam("split", (400.0, 0.0), (400.0, 600.0), 0.5, 1.0 / 800.0, (0.2, 0.8))`
+    pub fn seam(param: impl Into<String>, from: (f32, f32), to: (f32, f32), value: f32, rate: f32, range: (f32, f32)) -> Seam {
+        Seam { param: param.into(), x0: from.0, y0: from.1, x1: to.0, y1: to.1, value, rate, min: range.0, max: range.1 }
+    }
+
+    /// 给点中的那张素材换一样东西的按钮（接口 1.3 起）：点一下换成 `values` 里的下一个，头一个是没点过时的。
+    /// 排的时候用 [`Piece::text`]`(key)` 读。图标和 [`shot`] 的一样
+    pub fn piece_tool(key: impl Into<String>, name: impl Into<String>, icon: impl Into<String>, values: &[&str]) -> PieceTool {
+        PieceTool { key: key.into(), name: name.into(), icon: icon.into(), values: values.iter().map(|v| v.to_string()).collect(), when: vec![] }
+    }
+
+    impl PieceTool {
+        /// 参数 `id` 是 `value` 时才有，写几条和 [`Param::when`] 一样
+        pub fn when(mut self, id: impl Into<String>, value: impl Into<String>) -> Self {
+            self.when.push((id.into(), value.into()));
+            self
+        }
+    }
+
     /// 只有参数、没有时间轴、导出尺寸用宿主默认的
     pub fn setup(params: Vec<Param>) -> Setup {
-        Setup { params, timeline: None, presets: vec![], moves: vec![], films: vec![], pages: vec![], thumbs: vec![], icons: vec![], trails: vec![] }
+        Setup { params, timeline: None, presets: vec![], moves: vec![], films: vec![], pages: vec![], thumbs: vec![], icons: vec![], trails: vec![], piece_tools: vec![] }
     }
 
     impl Setup {
@@ -3530,6 +3575,11 @@ pub mod studio {
         /// 数字参数 `param` 正动着时要知道它刚才的值（接口 1.2 起），用 [`arg_past`] 读：只在动的时候才有的样子（折叠屏开合时糊开）照它算
         pub fn trail(mut self, param: impl Into<String>) -> Self {
             self.trails.push(param.into());
+            self
+        }
+        /// 点中一张素材时，贴着它的那条按钮里多加一个（接口 1.3 起），见 [`piece_tool`]
+        pub fn piece_tool(mut self, tool: PieceTool) -> Self {
+            self.piece_tools.push(tool);
             self
         }
         /// 加一种导出尺寸，先加的是默认的

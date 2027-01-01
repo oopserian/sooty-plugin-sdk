@@ -52,7 +52,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.3.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.3.1" }
 ```
 
 SDK 版本号的前两位就是插件接口的版本：`v1.3.x` 对应清单里的 `api = "1.3"`。
@@ -453,7 +453,7 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
 - `studio_setup`：打开时、交来的素材变了时调，给右边那一栏的参数（`Styles` 带小图的选项、`Segment` 分段按钮、`Tiles` 带简笔图标的格子（接口 0.18 起）、`Swatches` 带小样的方块（接口 0.21 起）、`Color` 色点、`Text`、`Number`、`Toggle`、`Seed` 换一换；
   三维的 `Orbit`、`Focus`、`Zoom`、`Pan`（接口 0.20 起）用户直接在预览上调（接口 0.18 起 `Orbit` 在这一栏还有一个机位球），`Shots` 几个常用镜头是一排简笔图标，见下面的「三维场景」；
   `Area`（接口 0.20 起）是一张交来的图的小图，用户在上面拖框选哪一块）、
-  时间轴（`timeline`，会动的画面，见下面）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种；宿主在最后补一项「自定…」，用户自己填宽、高，和 `Size::Fixed` 一样）。
+  时间轴（`timeline`，会动的画面，见下面）和导出尺寸（`preset`，`Size::LongEdge` 长边多少、`Size::ShortEdge` 短边多少（1.3 起，很长的画面用）、`Size::Fixed` 正好多大，不给的宿主给长边 2048、4096 两种；宿主在最后补一项「自定…」，用户自己填宽、高，和 `Size::Fixed` 一样）。
   哪些选项能选（`disabled`）、推荐的颜色可以跟着素材变（比如从图里挑颜色，图用 `read_image` 读）。参数的值在 `compose` 里用 `arg` 读，
   `arg_f32`、`arg_bool`、`arg_color`、`arg_seed` 读起来方便；用户没动过的读到默认值。`when` 让一个参数只在别的参数是某个值时出现：同一个参数写几次是「是其中一个」（`.when("layout", "grid").when("layout", "rows")`），不同的参数都要满足。
   - 选项格子（`Tiles`，接口 0.18 起）：一行三格，图标在上、名字在下，给设备、机型这类一眼要看出是什么的选项用（别的选项还是 `Segment`）。
@@ -482,7 +482,16 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
   - 画素材用 `Layer::piece(slot, 宽, 高)`：铺满框，用户调过的裁切宿主照着取。素材那层（或者包着它的组）写上 `slot`，预览上才能拖、能换、能调裁切。
   - 按 `pieces` 的顺序排。画面默认是排好的格子：拖一张到另一张上两张换位置，拖到空处回原位，你不用管拖开、缩放。
     散着摆的版式写 `Canvas::new(..).free(true)`：`offset_x`、`offset_y` 是用户把它拖开了多少，加在你排的位置上；`scale` 是拖角缩放了多少，
-    绕你排的那一块的中心缩放；`order` 大的画在上面。`free`、`scale` 是接口 0.14 起才有的，0.13 的画面一律当散着摆的。
+    绕你排的那一块的中心缩放；`turn` 是转了多少度（顺时针，接口 1.3 起），也绕那个中心，排在你自己的角度上面；`order` 大的画在上面。
+    `free`、`scale` 是接口 0.14 起才有的，0.13 的画面一律当散着摆的。
+  - 影子、伸到外面的小装饰（接口 1.3 起）：放在素材那个组里，写 `Layer::loose()`。宿主描选中的框、放把手、吸附对齐时当它不在，框才贴着素材。
+  - 格子之间的缝能拖（接口 1.3 起）：排好的格子写 `Canvas::seam(seam(参数 id, 一头, 另一头, 现在的数, 拖一个单位变多少, (最小, 最大)))`，
+    缝横平竖直。用户拖着它时宿主改那个值再调 `compose`，用 `arg_f32(参数 id)` 读新的数照着排；没拖过读不到，用你自己的。这个参数不用写进 `studio_setup`，
+    id 里带上它是哪种版式的第几条缝，换了版式才不会串。最多 64 条，用户双击一条放回你排的。
+  - 切成几张（接口 1.3 起）：`Canvas::slices(几)` 让导出从左到右切成一样宽的几张图（2 到 20），预览上画出切在哪，导出成 PDF 时一张一页。导出尺寸写整条的。
+  - 点中一张时的按钮（接口 1.3 起）：给那一张换一样东西的（比如换一种边框），在 `Setup` 上写 `.piece_tool(piece_tool(键, 名字, 图标, &[值…]))`，
+    它排进贴着素材的那条按钮里，点一下换成下一个值，`compose` 里用 `piece.text(键)` 读；没点过时读不到，当成头一个。图标和 `shot` 的一样是一条 SVG 路径。
+    只在某种版式里有的写 `.when(参数 id, 值)`。最多 4 个。
   - 能改的字写 `TextBlock::editable(key, slot)`：`slot` 是 None 的改完用 `arg(key)` 读，有 slot 的用那张的 `piece.text(key)` 读。
   - 字由宿主排，`measure_text` 能先量出多宽多高。`family` 写字体名，几个用逗号隔开，最后写 `serif`、`sans-serif`、`monospace`。和 CSS 一样一个字一个字挑：前面的电脑上没有、或者有但没有这个字，就用后面的，所以英文字体后面接一个中文字体（`"Didot, Songti SC, serif"`），中文就不会掉到系统默认的字上；都没有的从系统字体补。用的是用户电脑上的字体。
   - 投影（`Layer::shadow`）的偏移、模糊用画布的单位，不跟着那层转，转过的东西影子也朝一个方向。
@@ -521,6 +530,8 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
     盖在 `backdrop` 上面；`blur` 是把它整个糊开多少（占画面高的比例，0–1），比如照景深把背景糊开。画面的透明处、景深糊开的边在线性光里叠，不发灰。
     三维的部分没变、只有背景画面变（会动的背景）时，宿主只重画背景再叠一次，所以会动的背景放这里比放进三维场景里快得多。
     环境光是宿主自带的摄影棚，`env_yaw` 绕竖轴转它：0 时主光在左前上方，正前方左右各 60 度里没有灯，屏幕上反不出灯来，截图里的黑还是黑的。
+  - 贴在场景里的二维画面（`Stage::sheet`，接口 1.3 起）：把一张 `Canvas` 带进场景，贴在 `node` 的屏幕上（第一张是 `Texture::Sheet(0)`），最多 4 张，里面能用素材。
+    画面没变时宿主用上次画好的，所以相机转来转去很省；相机动的时候别顺手改画面里的东西。
   - 自己布光（`stage.rig`，接口 1.2 起，要清单里 `api = "1.2"` 以上）：四周一圈从脚下到头顶渐变的墙，加最多 8 块柔光箱，换掉自带的摄影棚。全是数，每一帧都能不一样，灯跟着参数、时间动也不会慢。
     `Rig::new([0.1; 3], [0.36; 3], [0.46; 3]).light(Light::new((-1.0, 1.0, 0.3), (0.4, 0.5), [4.0, 3.8, 3.6]).edge(0.5, 0.5).close(0.4))`：
     颜色是线性的、乘好亮度；`half` 越大影子越软；`edge` 小的灯在光滑的面上反出来的边是软的；`close` 大的灯照平的面有一头亮一头暗的过渡。想要屏幕上有一道反光，照屏幕的镜面方向放一块细长的。
@@ -2006,7 +2017,8 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
   几种参数：带单位的滑块（`Dial`）、灯的方向（`Sun`）、对焦在一点上（`Spot`）、一段渐变（`Gradient`），电脑上的桌面壁纸（`wallpapers`），布景（`Stage` 的 `set`），预览上能拖的把手（`handles`），现成的片子（`Setup` 的 `films`），跟着录屏里的动作走的运镜（`CameraMove` 的 `follow`），右边那一栏分页（`pages`）、小图从哪看（`thumbs`）、开关的图标（`icons`），数字参数刚才的值（`trails`）。
 - 1.2 还多了滤镜（`[[looks]]`、`read_look`、`look_colors`）。
 - 1.3 比 1.2 多了工作台小图格子的两样：深色界面里换一张（`swatch(…).night(…)`），一行几格、什么比例（`setup(…).thumbs(…)` 也管 `Swatches` 的参数）；写了 `.keyframes()` 的选项、开关、渐变在两个机位点之间叠化过去。写全了 `Swatch` 的要补上 `night: None`，用 `swatch(…)` 写的不用管。
-- 从 0.x 升到 1.x：清单改成 `api = "1.3"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`、`Stage::new(…)`、`Camera::perspective(…)`、`Floor::new(…)`、`Surface::new(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）；`Stage` 的 `rig: None`、`set: None`、`handles: vec![]`、`Floor` 的 `reflection: None`、`Camera` 的 `roll: 0.0`、`Surface` 的 `feel: None`、`haze: None`、`CameraMove` 的 `follow: false`、`Setup` 的 `films`、`pages`、`thumbs`、`icons`、`trails`（都是 `vec![]`，1.2 起）。
+- 1.3 还多了摆图要的：素材能转（`Piece` 的 `turn`）、不算进框里的影子和装饰（`Layer` 的 `loose`）、能拖的缝（`seam(…)`）、导出切成几张（`Canvas` 的 `slices`）、点中一张时的按钮（`piece_tool(…)`）、照短边算的尺寸（`Size::ShortEdge`）、把二维画面贴进三维场景（`Stage::sheet`、`Texture::Sheet`），一个命令能有 48 个参数。
+- 从 0.x 升到 1.x：清单改成 `api = "1.3"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`、`Stage::new(…)`、`Camera::perspective(…)`、`Floor::new(…)`、`Surface::new(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）；`Stage` 的 `rig: None`、`set: None`、`handles: vec![]`、`Floor` 的 `reflection: None`、`Camera` 的 `roll: 0.0`、`Surface` 的 `feel: None`、`haze: None`、`CameraMove` 的 `follow: false`、`Setup` 的 `films`、`pages`、`thumbs`、`icons`、`trails`（都是 `vec![]`，1.2 起）；`Layer` 的 `loose: false`、`Canvas` 的 `seams: vec![]`、`slices: 0`、`Stage` 的 `sheets: vec![]`、`Setup` 的 `piece_tools: vec![]`（1.3 起）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上；`[[looks]]` 要 `api = "1.2"` 以上。
 
 ## 打包发布
