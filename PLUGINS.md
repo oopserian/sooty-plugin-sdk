@@ -52,10 +52,10 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.2.1" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.3.0" }
 ```
 
-SDK 版本号的前两位就是插件接口的版本：`v1.2.x` 对应清单里的 `api = "1.2"`。
+SDK 版本号的前两位就是插件接口的版本：`v1.3.x` 对应清单里的 `api = "1.3"`。
 
 ### 2. 清单
 
@@ -64,7 +64,7 @@ SDK 版本号的前两位就是插件接口的版本：`v1.2.x` 对应清单里�
 id = "yourname.size-tags"
 name = "按大小打标签"
 version = "0.1.0"
-api = "1.2"
+api = "1.3"
 description = "把大于 10 MB 的素材标成「大文件」"
 author = "你的名字"
 icon = "scales"
@@ -125,7 +125,7 @@ cp target/wasm32-wasip2/release/size_tags.wasm "$DIR/plugin.wasm"
 | `id` | 全局唯一，写成「作者.插件名」，不能有 `:` 和 `/` |
 | `name`、`description` | 名字、说明 |
 | `version` | 插件的版本，按 [semver](https://semver.org) |
-| `api` | 用的接口版本，比如 `"1.2"` |
+| `api` | 用的接口版本，比如 `"1.3"` |
 | `author` | 作者 |
 | `icon` | 图标，见下面 |
 | `[art]` | logo、主题色和介绍用的小画，见下面的「logo 和小画」 |
@@ -461,6 +461,8 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
   - 小样方块（`Swatches`，接口 0.21 起）：一行五个小方块，每个是你画的一张小样，名字在悬浮提示里，给背景、材质这类一眼要看到样子的选项用。
     用 `swatches(vec![swatch(值, 名字, 小样), ..], 默认值, 能不能放自己的图)` 写，最多 24 个。小样是一张二维画面（`Canvas`，画成正方形的最好），
     宿主画一次就留着，不跟着别的参数变；最多 200 层，只能用你自己画的图（`Layer::image`、`Fill::Pattern`）和现成的底纹（`Layer::shader`），不能用交来的素材。
+    深色界面里要换个样子的，写 `swatch(值, 名字, 浅色的).night(深色的)`（接口 1.3 起）：用户换了深浅色，宿主自己换，不会再问一遍 `studio_setup`。
+    一行几格、什么比例用 `setup(..).thumbs(参数 id, 一行几格, 宽 / 高, &[])` 写（接口 1.3 起），小样就照这个比例画，高的一格看得清细节。
     能放自己的图的，最后一格是「+」：用户选一张图（或者把图拖到这一格上），这个参数读到 `OWN`（`"own"`，所以别拿它当值），
     画的时候用 `Layer::own(参数 id, 宽, 高)` 把那张图铺满框（和 `Layer::piece` 一样照 cover 裁）。三维里贴到屏幕上（`Texture::UserImage(参数 id)`）要自己算取哪一块，
     `own_aspect(参数 id)` 读到那张图的宽高比（接口 1.2 起）。
@@ -594,6 +596,10 @@ fn studio_setup(_command: &str, pieces: Vec<Piece>) -> Result<Setup, String> {
   第一个点之前、最后一个点之后停在那个点上；一个点都没有时照常读用户调的值。所以写一次 `compose` 就好，不用自己算动画。
   - 能插的是数：`Number`、`Orbit`、`Focus`、`Zoom`、`Pan` 和逗号分开的几个数；`Orbit` 左右的范围是一整圈时绕近的那边。清单的 `api` 写 `"1.2"` 以上时 `Color` 也插，
     中间的颜色照人眼看着均匀的走。别的种类写了也不插，读到前面那个点记下的值。
+  - 清单的 `api` 写 `"1.3"` 以上时，选项、开关、渐变、小图格子（`Segment`、`Styles`、`Tiles`、`Swatches`、`Toggle`、`Gradient`）写了 `keyframes` 的叠化过去：走到下一个点的那一截，
+    宿主调两次 `compose`，一次读到前一个点的值、一次读到后一个点的，别的参数（镜头）一样，再把两幅叠在一起。给换背景、换布光这种换了镜头不变的用；换设备这种换了镜头也要跟着换的别写。
+    同时写了 `refresh` 的，几个点上不一样时宿主拿每个点上的值各调一次 `studio_setup`，用户没调过的参数在哪个点上就用那一套的默认值。
+  - 有两个以上的点时，用户停在哪个点上改写了 `keyframes` 的参数，就只改那个点；想整条都一样的，宿主在右边那一栏给了一个一点就切的按钮。
   - 给相机用的参数（`Orbit`、`Zoom`、`Pan`、`Focus`，相机对着哪一点这类不显示的 id）都写上，用户摆一个角度记一个点，镜头就照着走。
   - `studio_setup` 里读到的是用户调的值，不是插出来的。
   - 整条时间线多长看 `frame.total_ms`（接口 1.2 起）：用户能把它拉长，不一定和 `studio_setup` 里给的一样。从头走到尾的东西（进度条、慢慢亮起来的光）照它算。
@@ -1966,7 +1972,7 @@ locale()                              // Some("zh-CN")、Some("ja")……
 
 ## 用别的语言写
 
-接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@1.2.0`），能编译成 WASI 0.2 组件的语言都可以：
+接口定义在 [`wit/sooty-plugin.wit`](wit/sooty-plugin.wit)（`sooty:plugin@1.3.0`），能编译成 WASI 0.2 组件的语言都可以：
 
 - Go：TinyGo + `wit-bindgen-go`
 - C/C++：`wit-bindgen c` + wasi-sdk
@@ -1999,7 +2005,8 @@ CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK_PATH/share/wasi-sysroot
 - 1.2 比 1.1 多了工作台要的：三维场景的布光（`Stage` 的 `rig`）、倒影（`Floor` 的 `reflection`）、画面倾斜（`Camera` 的 `roll`）、质感（`Surface` 的 `feel`）、屏幕往一头糊下去（`haze`），整条时间线多长（`Frame` 的 `total_ms`），颜色在机位点之间渐变，
   几种参数：带单位的滑块（`Dial`）、灯的方向（`Sun`）、对焦在一点上（`Spot`）、一段渐变（`Gradient`），电脑上的桌面壁纸（`wallpapers`），布景（`Stage` 的 `set`），预览上能拖的把手（`handles`），现成的片子（`Setup` 的 `films`），跟着录屏里的动作走的运镜（`CameraMove` 的 `follow`），右边那一栏分页（`pages`）、小图从哪看（`thumbs`）、开关的图标（`icons`），数字参数刚才的值（`trails`）。
 - 1.2 还多了滤镜（`[[looks]]`、`read_look`、`look_colors`）。
-- 从 0.x 升到 1.x：清单改成 `api = "1.2"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`、`Stage::new(…)`、`Camera::perspective(…)`、`Floor::new(…)`、`Surface::new(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）；`Stage` 的 `rig: None`、`set: None`、`handles: vec![]`、`Floor` 的 `reflection: None`、`Camera` 的 `roll: 0.0`、`Surface` 的 `feel: None`、`haze: None`、`CameraMove` 的 `follow: false`、`Setup` 的 `films`、`pages`、`thumbs`、`icons`、`trails`（都是 `vec![]`，1.2 起）。
+- 1.3 比 1.2 多了工作台小图格子的两样：深色界面里换一张（`swatch(…).night(…)`），一行几格、什么比例（`setup(…).thumbs(…)` 也管 `Swatches` 的参数）；写了 `.keyframes()` 的选项、开关、渐变在两个机位点之间叠化过去。写全了 `Swatch` 的要补上 `night: None`，用 `swatch(…)` 写的不用管。
+- 从 0.x 升到 1.x：清单改成 `api = "1.3"`，用新的 SDK 重新编译，代码不用改，新函数都有默认实现。只有直接写全结构的地方要补上后来加的字段，用 SDK 给的函数写的不用管，以后再加字段也不用改：`CommandResult::patches(…)`、`files(…)`、`animation(…)`、`Layer::new(…)`、`param(…)`、`setup(…)`、`choice(…)`、`Stage::new(…)`、`Camera::perspective(…)`、`Floor::new(…)`、`Surface::new(…)`。写全了的，要补的是：`CommandResult` 的 `new_files`（0.2 起）、`replaced`（0.10 起）；`AssetPatch` 的 `set_regions`、`remove_regions`（0.4 起）；`Animation` 的 `scalable`、`independent`、`colors`（0.11 起）；`Stage` 的 `scenery: None`、`Layer` 的 `blur: 0.0`（0.21 起）；`Param` 的 `keyframes: false`、`group: None`，`Setup` 的 `moves: vec![]`，`Timeline` 的 `sound: None`，`OptionItem` 的 `color: None`（0.22 起）；`Stage` 的 `rig: None`、`set: None`、`handles: vec![]`、`Floor` 的 `reflection: None`、`Camera` 的 `roll: 0.0`、`Surface` 的 `feel: None`、`haze: None`、`CameraMove` 的 `follow: false`、`Setup` 的 `films`、`pages`、`thumbs`、`icons`、`trails`（都是 `vec![]`，1.2 起）。
 - 图标、简介、分类、`[i18n]`、命令的 `extensions`、`batch`、`tray`、`outside`、`[preview]` 的 `formats` 只是清单里的键，和接口版本无关，哪一版的插件都能写，旧版 SOOTY 不认识的会忽略。命令的 `replace` 例外：要 `api = "0.10"` 以上；`studio`、`pieces`、`kinds` 也是，要 `api = "0.13"` 以上；`estimate` 要 `api = "0.17"` 以上；`[resolver]` 的 `globals` 要 `api = "0.19"` 以上；`[[resolver.buttons]]` 要 `api = "0.23"` 以上；`[[looks]]` 要 `api = "1.2"` 以上。
 
 ## 打包发布

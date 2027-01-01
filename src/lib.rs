@@ -3218,7 +3218,8 @@ pub mod studio {
             self
         }
         /// 能记机位点（接口 0.22 起）：有时间轴时用户在进度条上记几个时刻的值，播放、导出时宿主插出中间的值，
-        /// `compose` 里 `arg` 读到的就是这一刻的值。拖着转、推近、挪镜头、焦点这类给镜头动起来用
+        /// `compose` 里 `arg` 读到的就是这一刻的值。拖着转、推近、挪镜头、焦点这类给镜头动起来用；
+        /// 换背景、换布光这种选项也能写，走到下一个点时叠化过去（接口 1.3 起）
         pub fn keyframes(mut self) -> Self {
             self.keyframes = true;
             self
@@ -3348,7 +3349,15 @@ pub mod studio {
     /// 小图格子的一格（接口 0.21 起，放进 [`swatches`]）：`look` 是一张二维画面，宿主照 cover 画成方的，图只能用
     /// [`Plugin::studio_image`](super::Plugin::studio_image) 的和 [`shader`]，最多 200 层
     pub fn swatch(value: impl Into<String>, name: impl Into<String>, look: Canvas) -> Swatch {
-        Swatch { value: value.into(), name: name.into(), look }
+        Swatch { value: value.into(), name: name.into(), look, night: None }
+    }
+
+    impl Swatch {
+        /// 界面是深色时换成这一张（接口 1.3 起），和 `look` 一样的规矩
+        pub fn night(mut self, look: Canvas) -> Self {
+            self.night = Some(look);
+            self
+        }
     }
 
     /// 一排小图格子挑一个（接口 0.21 起，背景这类看了样子才挑得出的），最多 24 格，`value` 是默认选哪格（空的是第一个）；

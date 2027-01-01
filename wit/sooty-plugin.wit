@@ -1,4 +1,4 @@
-/// SOOTY 插件接口 1.2。
+/// SOOTY 插件接口 1.3。
 ///
 /// 插件是一个 WebAssembly 组件（wasm32-wasip2），运行在沙箱里：没有文件系统，环境变量只有界面语言 SOOTY_LOCALE（"zh-CN"、"en"），
 /// 默认也不能联网。能读的只有这次调用交给它的素材文件，能改的只有这次调用交给它的素材，
@@ -8,6 +8,9 @@
 /// 版本规则：1.x 只加不改。出过的字段、函数不删、不改名、不改类型、不改意思；会多出来的只有新字段、新函数、插件能交回来的新种类。
 /// 照 1.0 编的插件在以后每个 1.x 的 SOOTY 里照常能用，不用重新编译：新字段的零值（0、false、空的、none）都和没有这个字段时一个意思。
 /// 0.1 到 0.29 的插件也照常能加载（旧接口在 v0.1/ 到 v0.29/ 里，0.5 以前的包名还是改名前的 orbit:plugin）。
+///
+/// 1.3 比 1.2 多了工作台小图格子的两样：深色界面里换一张（swatch 的 night），一行几格、什么比例（setup 的 thumbs 也管 swatches 的参数）；
+/// 标了 keyframes 的选项、开关、渐变在两个机位点上不一样时叠化过去（param 的 keyframes）。
 ///
 /// 1.2 比 1.1 多了工作台的几样，都在 studio 里：整套布光（stage 的 rig）、东西站在一处布景里（stage 的 set）、预览上能拖的把手（stage 的 handles）、
 /// 地面的倒影（floor 的 reflection）、画面倾斜（camera 的 roll）、表面的颗粒和釉（surface 的 feel）、屏幕往一头糊下去（surface 的 haze）；
@@ -85,7 +88,7 @@
 /// 只画一块（render-page-area）、里面的图（read-page-image）；要密码的文件（preview 的 password、宿主接口的 password）；
 /// 借系统里的字体（宿主接口的 find-system-font）、画彩色表情（宿主接口的 draw-emoji）、解文件里放的 HEIC 照片（宿主接口的 decode-image）；表格的行高、藏起来的行列、框线、换行、条件格式、图表和图片
 /// （sheet、cell、cell-style 的新字段，render-sheet-object）和整列地读（read-columns）；把代码块画成图（清单 [diagrams]，draw-diagram）。
-package sooty:plugin@1.2.0;
+package sooty:plugin@1.3.0;
 
 interface types {
     /// 图上框出来的一块区域，带自己的标签（接口 0.4 起）。用户在预览里框，插件也能写（比如认出来的人脸）
@@ -2030,7 +2033,9 @@ interface studio {
         /// （先慢、再快、再慢），compose 里 arg 读到的就是插出来的值；第一个点之前、最后一个点之后停在那个点上。
         /// 一个点都没有时照常读用户调的值。能插的是数：number、orbit、focus、zoom、pan、dial、sun、spot 和逗号分开的几个数
         /// （orbit、sun 左右的范围是一整圈时绕近的那边）；清单的 api 写 1.2 以上时 color 也插，中间的颜色照人眼看着均匀的走。
-        /// 别的种类标了也不插，读到的是前面那个点记下的值。
+        /// 别的种类（segment、styles、tiles、swatches、toggle、gradient）标了也不插，读到的是前面那个点记下的值；清单的 api 写 1.3 以上时
+        /// 走过去的那一截宿主要两幅画面（compose 调两次：一次读到前一个点的值，一次读到后一个点的，别的参数一样），叠化着换过去。
+        /// 标了 refresh 的也能标：几个点上不一样时，宿主拿每个点上的值各调一次 studio-setup，没调过的参数在哪个点上就用那一套的默认值。
         /// studio-setup 里读到的是用户调的值，不是插出来的
         keyframes: bool,
         /// 接口 0.22 起：放进右边那一栏的哪块卡片，写的是卡片的标题（插件按界面语言给，比如「设备」「镜头」「背景」）。
@@ -2161,8 +2166,11 @@ interface studio {
         value: string,
         /// 名字，悬浮提示上用，插件按界面语言给
         name: string,
-        /// 小图：一张二维画面，宿主照 cover 画成方的（等比缩放到铺满、居中、多的裁掉）。最多 200 层，图只能用 studio-image 的和 shader
+        /// 小图：一张二维画面，宿主照 cover 画成方的（等比缩放到铺满、居中、多的裁掉）。最多 200 层，图只能用 studio-image 的和 shader。
+        /// 接口 1.3 起 setup 的 thumbs 写了这个参数的，照写的比例画
         look: canvas,
+        /// 接口 1.3 起：界面是深色时换成这一张，和 look 一样的规矩。none 是深浅都用 look
+        night: option<canvas>,
     }
 
     /// 一张图的哪一块（接口 0.20 起）。四个数按那张图的宽、高算：0 是左边、顶上，1 是右边、底下，可以超出 0–1
@@ -2257,7 +2265,7 @@ interface studio {
         icon: string,
     }
 
-    /// 一个 styles 参数的小图怎么画（接口 1.2 起）：机型从背面看才分得出、灯照着正面才看得清，这类和眼前的机位无关的用它
+    /// 一个 styles 参数的小图怎么画（接口 1.2 起），接口 1.3 起也能写 swatches 的参数（只看 columns 和 aspect）：机型从背面看才分得出、灯照着正面才看得清，这类和眼前的机位无关的用它
     record thumbs {
         /// 哪个参数
         param: string,
