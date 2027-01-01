@@ -13,7 +13,7 @@
 
 ```toml
 [dependencies]
-sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.2.0" }
+sooty-plugin-sdk = { git = "https://github.com/oopserian/sooty-plugin-sdk", tag = "v1.2.1" }
 ```
 
 SDK 版本号的前两位就是插件接口的版本：`v1.2.x` 对应清单里的 `api = "1.2"`。接口从 1.0 起只加不改：照 1.0 编的插件在以后每个 1.x 里照常能用。
